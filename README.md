@@ -29,8 +29,8 @@ several COM ports.
 **The exchange** joins the two, one call per dial, as many calls at once as
 there are ends to make them, all on one 20 ms clock. A call from a COM port
 to the telnet gateway is two emulated modems talking audio in one process. A
-call to a real or remote modem (SIP, a sound card, another synthmodem2, in
-later steps) emulates just one. A port or listener set to bypass skips the
+call to a real or remote modem (over SIP, another synthmodem2, or a sound
+card in a later step) emulates just one. A port or listener set to bypass skips the
 audio and makes a plain data call, as tcpser does.
 
 ```
@@ -40,8 +40,9 @@ audio and makes a plain data call, as tcpser does.
   serial port / cable     \  modem     +----------+  modem   /  telnet gateway (pool) -> BBS host
   virtual COM (SyncTERM)   >-- port ---| calls at |--audio--<   modem ports, hunt groups
   TCP (DOSBox nullmodem)  /            |  once    |          \  another synthmodem2 (peer line)
-  network callers        /  (modem)    +----------+           \  SIP, sound card       (later)
-  another synthmodem2   /
+  network callers        /  (modem)    +----------+           \  SIP: ATAs, real numbers
+  another synthmodem2   /                                         sound card            (later)
+  SIP callers          /
                                             |
                                         phonebook
 ```
@@ -60,9 +61,9 @@ Built in steps, one pull request each:
 | 2 | tcpser features over modem audio: serial ports, virtual COM ports, TCP for DOSBox, telnet and raw TCP through a gateway modem, network callers that ring, bypass | done |
 | 3 | Two sides joined by an exchange, many calls at once, service pools, hunt groups, listeners, stored profiles, a serial port as a real external modem (flow control, locked rate), ARM builds for a Raspberry Pi | done |
 | 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | done |
-| 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | this step |
-| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines | next |
-| 7 | Sound card as the phone line | |
+| 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | done |
+| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | this step |
+| 7 | Sound card as the phone line | next |
 | 8 | PPP and SLIP for modems that dial in | |
 
 Close behind, each with its place in the design already: caller ID, SSH and
@@ -299,6 +300,62 @@ through B, its telnet gateway included. Listen on a private address
 `target` to keep callers to one number. Each call takes about 130 kbit/s
 each way.
 
+### SIP: real phone numbers and ATAs
+
+SIP puts a real modem on the other end of the call. An ATA (an analogue
+telephone adapter, such as a Linksys or Grandstream box) with a modem
+plugged into its phone socket can dial synthmodem2, or be dialled by it; and
+a SIP provider's account gives the server a real phone number, so a real
+modem anywhere can call the telnet gateway or a BBS, and a modem port can
+dial real numbers. Each call emulates one modem here; the audio is G.711
+(mu-law, or A-law where the far side only offers that), 20 ms a packet,
+with nothing in the way: V.34 and V.90 need every sample.
+
+```ini
+[sip]
+listen = 5060           ; [HOST:]PORT, UDP
+;public = 203.0.113.7   ; the address to give callers, behind a NAT you set up for it
+;rtp = 10000-10999      ; UDP ports for the audio
+target = hunt:bbs       ; what calls in ring (default: the number they dialled)
+;calls = 8              ; SIP calls at once
+;calls_per_source = 4   ; from one address at once
+;jitter = 60            ; ms of audio held against the network's jitter
+
+[sip account voip]      ; a provider: a phone number of your own
+server = sip.example.net
+user = 15551234567
+password = secret
+register = yes          ; so calls to the number reach us
+;proxy = HOST[:PORT]    ; send through here instead of the server
+;target = echo          ; what this account's calls ring (default: [sip] target)
+
+[phonebook]
+1 = sip:5550100@voip            ; through the account
+2 = sip:modem@192.168.1.50      ; straight to an ATA (port 5060 unless given)
+* = sip:%s@voip                 ; any number not listed, through the account
+```
+
+Calls in ring `target` (the telnet gateway, a BBS's hunt group, the echo),
+so a real modem dialling your number gets a BBS. Registrations renew before
+they lapse, back off when refused, and keep a NAT's mapping open; replies go
+back to wherever a request came from, and the audio goes back to wherever it
+comes from, so ATAs and providers behind NAT work without settings. A busy,
+unanswered or unknown number gives `BUSY`, `NO ANSWER` or `NO CARRIER` on
+the modem, as for any call.
+
+The two machines' sample clocks differ by up to a few hundred parts per
+million, which no fixed buffer survives for long: the playout buffer
+follows the far clock and plays the audio at its rate, so long calls stay
+up. What leaves here is not resampled, so a provider or ATA that does not
+follow our clock may slip once in a long call; a modem retrains or carries
+on through it.
+
+SIP here runs over UDP; TCP, TLS and an offer that comes only in the ACK
+are not taken yet. A call that offers no G.711 is refused. Scanners that
+probe SIP ports are ignored, and one address gets ten new calls a minute at
+most: keep `listen` off the open internet unless you mean it, and set
+`target` so callers reach only what you choose.
+
 ## Configuration
 
 An INI file; [synthmodem2.ini](synthmodem2.ini) is a commented example.
@@ -341,6 +398,8 @@ The answer side and the network:
 | `[hunt NAME]` | `ports`: the ports `hunt:NAME` rings, first free one first |
 | `[listen NAME]` | `address` (`[HOST:]PORT`), `target` (what callers dial), `mode` (`telnet` or `raw`), `callers` (at once, default 4), `bypass` |
 | `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
+| `[sip]` | `listen`, `public`, `rtp`, `target`, `calls`, `calls_per_source`, `jitter`; see [SIP](#sip-real-phone-numbers-and-atas) |
+| `[sip account NAME]` | `server`, `user`, `password`, `domain`, `proxy`, `register`, `expires` (default 600 s), `target` |
 | `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`) |
 | `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
 | `[record]` | `dir`: record every audio call to WAV files here |
@@ -355,14 +414,15 @@ Phonebook targets:
 | `port:name` | another modem port on this server |
 | `hunt:name` | the first free port of a hunt group |
 | `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
-| `sip:user@host[:port]` | a SIP call (step 6) |
+| `sip:NUMBER@ACCOUNT` | a SIP call through an account |
+| `sip:user@host[:port]` | a SIP call straight to a host, such as an ATA (port 5060 by default) |
 
 Numbers in the phonebook may be written with punctuation (`555-1234`,
 `(555) 123-4567`); it is ignored when matching. A telnet host that refuses the
 connection gives `BUSY`, and one that cannot be found gives `NO CARRIER`; a
 pool or hunt group with no free answerer gives `BUSY`, and a port that rings
-out gives `NO ANSWER`. `sip:` is parsed and checked now, and connects in
-step 6.
+out gives `NO ANSWER`. An entry numbered `*` takes every phone number that is
+not listed, with `%s` in its target standing for the number dialled.
 
 ## Repository layout
 
@@ -374,6 +434,10 @@ src/                 the server
   call.h             calls, their two ends and their taps
   bridge.c           ends made of a modem and bytes: the echo, the gateway, a network caller
   peer.c             peer lines: modem audio to and from another instance, with a jitter buffer
+  sip.c              SIP lines: calls in and out, accounts and registration, RTP
+  sipmsg.c, md5.c    SIP messages, SDP and digest authentication
+  jbuf.c             the playout buffer that follows the far end's clock
+  g711.c             mu-law and A-law
   port.c             a modem port: a Hayes modem and its DTE, as an end on the exchange
   far.c              the emulated modem inside a bridge
   speaker.c, audio.c the speaker: ATM and ATL, one mixer for every call

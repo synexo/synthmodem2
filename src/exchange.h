@@ -33,6 +33,7 @@
  *   [peer]              listen = [HOST:]PORT   other instances call in here
  *                       target = NUMBER  what they ring (default: what they dialled)
  *                       calls = 4        peer calls at once (see peer.h)
+ *   [sip], [sip account NAME]   SIP lines (see sip.h)
  *   [line]              tones = yes      call-progress sounds: dial tone,
  *                                        DTMF and ring-back (no: silence)
  * A port's own listen setting is a listener whose target is that port.
@@ -88,6 +89,10 @@ int  sm2_exchange_ncalls(const sm2_exchange *x);    /* calls in progress */
 int  sm2_exchange_nlisteners(const sm2_exchange *x);
 /* The TCP port [peer] listens on (tests listen on port 0), or -1. */
 int  sm2_exchange_peer_port(const sm2_exchange *x);
+
+/* The SIP lines, NULL until configured or first used (see sip.h). */
+struct sm2_sip;
+struct sm2_sip *sm2_exchange_sip(const sm2_exchange *x);
 
 /* The exchange's clock in 20 ms blocks: every call's audio of one tick has
  * the same block number, which the speaker mixes by. */

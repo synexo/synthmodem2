@@ -115,6 +115,13 @@ int main(int argc, char **argv)
             if (!strncmp(sec, "listen ", 7)) printf("listener %s: %s calls %s\n", sec + 7,
                 sm2_cfg_get(cfg, sec, "address", "?"), sm2_cfg_get(cfg, sec, "target", "?"));
             else if (!strncmp(sec, "hunt ", 5)) printf("hunt group %s: %s\n", sec + 5, sm2_cfg_get(cfg, sec, "ports", ""));
+            else if (!strcmp(sec, "sip"))
+                printf("SIP on %s (UDP) rings %s\n", sm2_cfg_get(cfg, sec, "listen", "5060"),
+                       sm2_cfg_get(cfg, sec, "target", "")[0] ? sm2_cfg_get(cfg, sec, "target", "") : "the number dialled");
+            else if (!strncmp(sec, "sip account ", 12))
+                printf("SIP account %s: %s at %s%s\n", sec + 12, sm2_cfg_get(cfg, sec, "user", "(no user)"),
+                       sm2_cfg_get(cfg, sec, "server", "?"),
+                       sm2_strcaseeq(sm2_cfg_get(cfg, sec, "register", "no"), "yes") ? ", registers" : "");
         }
         printf("speaker: %s, %s\n", sm2_cfg_get(cfg, "speaker", "device", "default"),
                sm2_strcaseeq(sm2_cfg_get(cfg, "speaker", "calls", "ports"), "all") ? "every call" : "each port by ATM");

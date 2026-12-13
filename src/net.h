@@ -31,4 +31,22 @@ int      sm2_tcp_connect_result(sm2_sock s, int *refused, char *err, int errlen)
 /* Turn off Nagle: a modem sends small writes and wants them out now. */
 void     sm2_tcp_nodelay(sm2_sock s);
 
+/* UDP over IPv4, for SIP and RTP.  An address with ip in host byte order. */
+typedef struct { unsigned long ip; int port; } sm2_addr;
+/* Look up an IPv4 address for host; 0 on success. */
+int      sm2_resolve4(const char *host, int port, sm2_addr *a, char *err, int errlen);
+/* A non-blocking UDP socket bound to host (empty: every address) and port
+ * (0: any free one). */
+sm2_sock sm2_udp_bind(const char *host, int port, char *err, int errlen);
+/* Send one datagram; the bytes sent, or -1. */
+int      sm2_udp_send(sm2_sock s, const void *d, int n, const sm2_addr *to);
+/* Receive one datagram: its length, or -1 when none is waiting. */
+int      sm2_udp_recv(sm2_sock s, void *d, int n, sm2_addr *from);
+/* "a.b.c.d:port", and "a.b.c.d". */
+void     sm2_addr_text(const sm2_addr *a, char *buf, int len);
+void     sm2_ip_text(unsigned long ip, char *buf, int len);
+/* The local address this machine sends from toward to (no packet is sent);
+ * 0 on success.  What a SIP peer should be told to reach us at. */
+int      sm2_route_ip(const sm2_addr *to, unsigned long *ip);
+
 #endif

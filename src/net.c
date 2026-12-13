@@ -188,3 +188,116 @@ int sm2_tcp_connect_result(sm2_sock s, int *refused, char *err, int errlen)
     err_text(e, err, errlen);
     return -1;
 }
+
+/* ---- UDP ---- */
+
+#ifdef _WIN32
+#  ifndef SIO_UDP_CONNRESET
+#    define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+#  endif
+#endif
+
+static void to_sin(const sm2_addr *a, struct sockaddr_in *sin)
+{
+    memset(sin, 0, sizeof *sin);
+    sin->sin_family = AF_INET;
+    sin->sin_addr.s_addr = htonl((unsigned long)a->ip);
+    sin->sin_port = htons((unsigned short)a->port);
+}
+
+int sm2_resolve4(const char *host, int port, sm2_addr *a, char *err, int errlen)
+{
+    struct addrinfo hints, *res = NULL;
+    int r;
+    memset(&hints, 0, sizeof hints);
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    r = getaddrinfo(host, NULL, &hints, &res);
+    if (r || !res) {
+        snprintf(err, (size_t)errlen, "%s: %s", host, r ? gai_strerror(r) : "no IPv4 address");
+        return -1;
+    }
+    a->ip = ntohl(((struct sockaddr_in *)res->ai_addr)->sin_addr.s_addr);
+    a->port = port;
+    freeaddrinfo(res);
+    return 0;
+}
+
+sm2_sock sm2_udp_bind(const char *host, int port, char *err, int errlen)
+{
+    struct sockaddr_in sin;
+    sm2_addr a;
+    sm2_sock s;
+    a.ip = 0;
+    a.port = port;
+    if (host && host[0] && sm2_resolve4(host, port, &a, err, errlen)) return SM2_BAD_SOCK;
+    s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == SM2_BAD_SOCK) { err_text(SOCK_ERR(), err, errlen); return s; }
+    to_sin(&a, &sin);
+    if (bind(s, (struct sockaddr *)&sin, sizeof sin)) {
+        err_text(SOCK_ERR(), err, errlen);
+        sm2_sock_close(s);
+        return SM2_BAD_SOCK;
+    }
+#ifdef _WIN32
+    {   /* else an ICMP "port unreachable" makes the next receive fail */
+        BOOL off = FALSE;
+        DWORD got = 0;
+        WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof off, NULL, 0, &got, NULL, NULL);
+    }
+#endif
+    sm2_sock_nonblock(s);
+    return s;
+}
+
+int sm2_udp_send(sm2_sock s, const void *d, int n, const sm2_addr *to)
+{
+    struct sockaddr_in sin;
+    to_sin(to, &sin);
+    return (int)sendto(s, (const char *)d, n, 0, (struct sockaddr *)&sin, sizeof sin);
+}
+
+int sm2_udp_recv(sm2_sock s, void *d, int n, sm2_addr *from)
+{
+    struct sockaddr_in sin;
+    socklen_t_ len = sizeof sin;
+    int r = (int)recvfrom(s, (char *)d, n, 0, (struct sockaddr *)&sin, &len);
+    if (r < 0) return -1;
+    if (from) {
+        from->ip = ntohl(sin.sin_addr.s_addr);
+        from->port = ntohs(sin.sin_port);
+    }
+    return r;
+}
+
+void sm2_ip_text(unsigned long ip, char *buf, int len)
+{
+    snprintf(buf, (size_t)len, "%lu.%lu.%lu.%lu", (ip >> 24) & 255, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
+}
+
+void sm2_addr_text(const sm2_addr *a, char *buf, int len)
+{
+    char ip[20];
+    sm2_ip_text(a->ip, ip, sizeof ip);
+    snprintf(buf, (size_t)len, "%s:%d", ip, a->port);
+}
+
+int sm2_route_ip(const sm2_addr *to, unsigned long *ip)
+{
+    struct sockaddr_in sin;
+    socklen_t_ len = sizeof sin;
+    sm2_addr t = *to;
+    int r = -1;
+    sm2_sock s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s == SM2_BAD_SOCK) return -1;
+    if (!t.port) t.port = 9;
+    to_sin(&t, &sin);
+    /* connect() on UDP only picks the route */
+    if (connect(s, (struct sockaddr *)&sin, sizeof sin) == 0 &&
+        getsockname(s, (struct sockaddr *)&sin, &len) == 0 && sin.sin_addr.s_addr) {
+        *ip = ntohl(sin.sin_addr.s_addr);
+        r = 0;
+    }
+    sm2_sock_close(s);
+    return r;
+}

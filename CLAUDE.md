@@ -66,6 +66,15 @@ matters as much as the call.
   over TCP; each side has a jitter buffer, so the two loops' clocks never
   need to agree. Change the wire only with a new version number in the
   call frame.
+- **SIP lines** (`sip.c`, with `sipmsg.c`, `md5.c`, `g711.c`, `jbuf.c`) are
+  UDP only, one socket for SIP and one per call for RTP, all on the loop.
+  Lessons kept from synthlink's SIP.md: reply to a request's source and add
+  received/rport, latch RTP to the first packet's source, offer PCMU then
+  PCMA at ptime 20, answer a re-INVITE with the same SDP, ignore scanners,
+  retransmit a 200 until its ACK. The playout buffer (`jbuf.c`) is pure: it
+  is told how long since the last read when a packet lands, and its PI loop
+  and sinc interpolator follow the far clock; while clocks agree it is
+  bit-exact. Transmit is not resampled.
 - **Listening.** Taps and local sounds are mixed by the exchange's block
   number (`sm2_exchange_block`), not by `now`: the loop runs one ticker's
   catch-up in full before the next, so blocks of one moment can see
@@ -93,6 +102,8 @@ make -C libsynthmodem check        # the library's own suite, after any change i
 `tests/test_echo.c` and `tests/test_net.c` show whole calls with it, and
 `tests/test_exchange.c` several calls at once, hunt groups, taps and
 profiles, `tests/test_peer.c` two exchanges on one loop joined by a real peer line,
+`tests/test_sip.c` the same over SIP plus a hand-written caller and registrar,
+`tests/test_jbuf.c` the playout buffer against drifting clocks and jitter,
 and `tests/test_listen.c` the speaker (a captured mixer, checked
 with Goertzel filters), tones and WAV recording. New lines
 and DTE sides should get a test like them. A TCP connect takes a loop hold

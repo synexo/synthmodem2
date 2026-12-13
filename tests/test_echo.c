@@ -13,81 +13,24 @@
 #include "phonebook.h"
 #include "port.h"
 #include "test.h"
-
-typedef struct {
-    sm2_loop *loop;
-    sm2_port *port;
-    char seen[8192];
-    int nseen;
-    const char *want;
-    long long deadline;
-    int found;
-} harness;
-
-static void capture(void *ctx, const unsigned char *d, int n)
-{
-    harness *h = (harness *)ctx;
-    int room = (int)sizeof h->seen - 1 - h->nseen;
-    if (n > room) n = room;
-    memcpy(h->seen + h->nseen, d, (size_t)n);
-    h->nseen += n;
-    h->seen[h->nseen] = 0;
-}
-
-static void watch(void *ctx, long long now)
-{
-    harness *h = (harness *)ctx;
-    if (strstr(h->seen, h->want)) { h->found = 1; sm2_loop_stop(h->loop); }
-    else if (now >= h->deadline) sm2_loop_stop(h->loop);
-}
-
-/* Type at the modem, then run line time until `want` appears (or `secs` pass). */
-static int run_until(harness *h, const char *typed, const char *want, int secs)
-{
-    int id;
-    h->nseen = 0;
-    h->seen[0] = 0;
-    h->want = want;
-    h->found = 0;
-    h->deadline = sm2_loop_now(h->loop) + secs * 1000LL;
-    if (typed) sm2_port_from_dte(h->port, (const unsigned char *)typed, (int)strlen(typed));
-    id = sm2_loop_add_ticker(h->loop, 20, watch, h);
-    sm2_loop_run(h->loop);
-    sm2_loop_remove_ticker(h->loop, id);
-    if (!h->found) fprintf(stderr, "wanted \"%s\", saw:\n%s\n", want, h->seen);
-    return h->found;
-}
-
-/* Let line time pass with nothing typed (for the escape's guard times). */
-static void wait_ms(harness *h, int ms)
-{
-    int id;
-    h->want = "\x01never";
-    h->deadline = sm2_loop_now(h->loop) + ms;
-    id = sm2_loop_add_ticker(h->loop, 20, watch, h);
-    sm2_loop_run(h->loop);
-    sm2_loop_remove_ticker(h->loop, id);
-}
+#include "harness.h"
 
 int main(void)
 {
     static harness h;
     sm2_cfg *c = sm2_cfg_new();
     sm2_phonebook *pb;
-    sm2_dte_out out;
     char err[200];
 
     sm2_log_init(getenv("V") ? SM_LOG_INFO : SM_LOG_WARN);
-    sm2_cfg_load_string(c, "[phonebook]\n5551234 = echo\n2 = telnet:example.com\n", "t", err, sizeof err);
+    sm2_cfg_load_string(c, "[phonebook]\n5551234 = echo\n2 = sip:bbs@example.com\n", "t", err, sizeof err);
     pb = sm2_phonebook_new(c, err, sizeof err);
     CHECK(pb != NULL);
     if (!pb) return TEST_DONE();
 
     h.loop = sm2_loop_new(1);
-    h.port = sm2_port_new(h.loop, "test", pb, c, NULL);
-    out.write = capture;
-    out.ctx = &h;
-    sm2_port_set_dte(h.port, &out);
+    h.port = sm2_port_new(h.loop, "test", pb, c, NULL, err, sizeof err);
+    h_attach(&h, h.loop, h.port);
 
     CHECK(run_until(&h, "AT\r", "OK", 2));
 

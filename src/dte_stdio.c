@@ -94,6 +94,7 @@ sm2_dte_stdio *sm2_dte_stdio_new(sm2_loop *loop, sm2_port *port)
         SetConsoleMode(h, (d->old_mode & ~(DWORD)(ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)) | ENABLE_PROCESSED_INPUT);
     sm2_sock_nonblock(d->in);
     o.write = out;
+    o.room = NULL;
     o.ctx = d;
     sm2_port_set_dte(port, &o);
     sm2_loop_watch(loop, d->in, on_input, d);
@@ -135,6 +136,7 @@ sm2_dte_stdio *sm2_dte_stdio_new(sm2_loop *loop, sm2_port *port)
         d->tty = 0;
     }
     o.write = out;
+    o.room = NULL;
     o.ctx = d;
     sm2_port_set_dte(port, &o);
     sm2_loop_watch(loop, d->in, on_input, d);

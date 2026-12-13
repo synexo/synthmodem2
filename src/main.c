@@ -36,7 +36,8 @@ static void usage(FILE *f)
         "  -h, --help          this text\n"
         "\n"
         "With no configuration file, one modem port runs on the console:\n"
-        "type AT commands, and ATDT echo to call a local answering modem.\n");
+        "type AT commands, ATDT echo to call a local answering modem, or\n"
+        "ATDT host:port to reach a telnet BBS through a gateway modem.\n");
 }
 
 static void on_signal(int sig)
@@ -56,6 +57,8 @@ int main(int argc, char **argv)
     sm2_phonebook *pb = NULL;
     sm2_port *ports[MAX_PORTS] = { 0 };
     sm2_dte_stdio *console = NULL;
+    sm2_dte *dtes[MAX_PORTS] = { 0 };
+    int console_used = 0;
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -97,22 +100,28 @@ int main(int argc, char **argv)
 
     for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
         const char *sec = sm2_cfg_section(cfg, i), *dte;
+        int stdio;
         if (!is_port_section(sec)) continue;
         dte = sm2_cfg_get(cfg, sec, "dte", "stdio");
-        if (!sm2_strcaseeq(dte, "stdio")) {
-            fprintf(stderr, "synthmodem2: [%s] dte = %s: only stdio exists so far\n", sec, dte);
-            goto done;
-        }
-        if (console || nports) {
+        stdio = sm2_strcaseeq(dte, "stdio");
+        if (stdio && console_used) {
             fprintf(stderr, "synthmodem2: [%s]: only one port can use the console\n", sec);
             goto done;
         }
+        console_used |= stdio;
         if (nports == MAX_PORTS) { fprintf(stderr, "synthmodem2: too many ports\n"); goto done; }
         if (check) { printf("port %s: dte %s\n", sec + 5, dte); nports++; continue; }
         if (!g_loop) g_loop = sm2_loop_new(fast);
-        ports[nports] = sm2_port_new(g_loop, sec + 5, pb, cfg, sec);
-        console = sm2_dte_stdio_new(g_loop, ports[nports++]);
-        if (!console) goto done;
+        ports[nports] = sm2_port_new(g_loop, sec + 5, pb, cfg, sec, err, sizeof err);
+        if (!ports[nports]) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+        nports++;
+        if (stdio) {
+            console = sm2_dte_stdio_new(g_loop, ports[nports - 1]);
+            if (!console) goto done;
+        } else {
+            dtes[nports - 1] = sm2_dte_open(g_loop, ports[nports - 1], dte, cfg, sec, err, sizeof err);
+            if (!dtes[nports - 1]) { fprintf(stderr, "synthmodem2: [%s] %s\n", sec, err); goto done; }
+        }
     }
 
     if (check) {
@@ -133,6 +142,7 @@ int main(int argc, char **argv)
 
 done:
     sm2_dte_stdio_free(console);
+    for (i = 0; i < MAX_PORTS; i++) sm2_dte_free(dtes[i]);
     if (!check) for (i = 0; i < nports; i++) sm2_port_free(ports[i]);
     sm2_loop_free(g_loop);
     sm2_phonebook_free(pb);

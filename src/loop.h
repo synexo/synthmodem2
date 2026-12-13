@@ -24,7 +24,16 @@ void      sm2_loop_free(sm2_loop *l);
 
 /* Call on_read whenever s is readable (or closed).  0 on success. */
 int       sm2_loop_watch(sm2_loop *l, sm2_sock s, sm2_io_fn on_read, void *ctx);
-void      sm2_loop_unwatch(sm2_loop *l, sm2_sock s);
+void      sm2_loop_unwatch(sm2_loop *l, sm2_sock s);      /* both directions */
+/* Call on_write whenever s is writable (or a connect finished); clear it once
+ * there is nothing left to send, or a virtual-time loop never moves on. */
+int       sm2_loop_watch_write(sm2_loop *l, sm2_sock s, sm2_io_fn on_write, void *ctx);
+void      sm2_loop_unwatch_write(sm2_loop *l, sm2_sock s);
+
+/* While a hold is taken (a TCP connect in progress), virtual time stands
+ * still and the loop waits for the network in real time, so a call does not
+ * time out before the far end could possibly answer.  No effect in real time. */
+void      sm2_loop_hold(sm2_loop *l, int delta);
 
 /* Call fn every period_ms, first one period from now.  Returns an id (>0). */
 int       sm2_loop_add_ticker(sm2_loop *l, int period_ms, sm2_tick_fn fn, void *ctx);

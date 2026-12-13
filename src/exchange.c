@@ -14,6 +14,7 @@
 #include "log.h"
 #include "net.h"
 #include "peer.h"
+#include "sip.h"
 #include "synthmdm.h"
 #include "tones.h"
 
@@ -67,6 +68,7 @@ struct sm2_exchange {
     int echo_nodes, echo_busy;
     int gw_nodes, gw_busy;
     sm2_peer_server *peer;   /* [peer]: calls from other instances */
+    sm2_sip *sip;            /* SIP lines: made at the start when configured, else at the first SIP call */
     int peer_out;            /* peer calls out, for the log */
     long long block;         /* 20 ms blocks since start: the clock taps mix by */
     int tones;               /* [line] tones: ring-back on audio calls */
@@ -301,8 +303,9 @@ static int check(sm2_exchange *x, const char *number, sm2_target *t, char *err, 
         if (!find_hunt(x, t->name)) { snprintf(err, (size_t)errlen, "no hunt group is named %s", t->name); return -1; }
         break;
     case SM2_T_SIP:
-        snprintf(err, (size_t)errlen, "%s lines are not built yet", sm2_target_kind_name(t->kind));
-        return -1;
+        if (!x->sip && !(x->sip = sm2_sip_new(x, NULL, err, errlen))) return -1;
+        if (sm2_sip_check(x->sip, t->host, err, errlen)) return -1;
+        break;
     default:
         break;
     }
@@ -372,6 +375,19 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
         if (!e) { LOGI(c->tag, "%s", why); sm2_call_refuse(c, SM2_END_FAILED); break; }
         join(c, e);
         sm2_peer_joined(e);
+        break;
+    }
+    case SM2_T_SIP: {
+        sm2_end *e;
+        if (caller->bypass) {
+            LOGI(c->tag, "SIP lines carry modem audio; a bypass port cannot use them");
+            sm2_call_refuse(c, SM2_END_FAILED);
+            break;
+        }
+        e = sm2_sip_call(x->sip, t.host, number, why, sizeof why);
+        if (!e) { LOGI(c->tag, "%s", why); sm2_call_refuse(c, SM2_END_FAILED); break; }
+        join(c, e);
+        sm2_sip_joined(e);
         break;
     }
     case SM2_T_PORT:
@@ -508,6 +524,7 @@ int sm2_exchange_listen_port(const sm2_exchange *x, const char *name)
 int sm2_exchange_ncalls(const sm2_exchange *x) { return x->ncalls; }
 long long sm2_exchange_block(const sm2_exchange *x) { return x->block; }
 int  sm2_exchange_peer_port(const sm2_exchange *x) { return x->peer ? sm2_peer_server_port(x->peer) : -1; }
+struct sm2_sip *sm2_exchange_sip(const sm2_exchange *x) { return x->sip; }
 int  sm2_exchange_tones(const sm2_exchange *x) { return x->tones; }
 void sm2_exchange_set_speaker(sm2_exchange *x, struct sm2_speaker *s) { x->speaker = s; }
 struct sm2_speaker *sm2_exchange_speaker(const sm2_exchange *x) { return x->speaker; }
@@ -610,6 +627,15 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
             read_peer(x, cfg, err, errlen)) goto fail;
         for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
             const char *sec = sm2_cfg_section(cfg, i);
+            if (!strcmp(sec, "sip") || !strncmp(sec, "sip account ", 12)) {
+                char why[300];
+                x->sip = sm2_sip_new(x, cfg, why, sizeof why);
+                if (!x->sip) { snprintf(err, (size_t)errlen, "%s", why); goto fail; }
+                break;
+            }
+        }
+        for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
+            const char *sec = sm2_cfg_section(cfg, i);
             if (!strncmp(sec, "hunt ", 5) && sec[5]) { if (read_hunt(x, cfg, sec, err, errlen)) goto fail; }
             else if (!strncmp(sec, "listen ", 7) && sec[7]) { if (read_listen(x, cfg, sec, err, errlen)) goto fail; }
             else if (!strncmp(sec, "service ", 8) && strcmp(sec + 8, "echo") && strcmp(sec + 8, "gateway")) {
@@ -641,5 +667,6 @@ void sm2_exchange_free(sm2_exchange *x)
     }
     for (i = 0; i < x->nlisteners; i++) free_listener(x, x->listeners[i]);
     sm2_peer_server_free(x->peer);
+    sm2_sip_free(x->sip);
     free(x);
 }

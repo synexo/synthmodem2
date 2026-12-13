@@ -183,6 +183,24 @@ int sm2_phonebook_lookup(const sm2_phonebook *pb, const char *dial, sm2_target *
     if (!num[0]) { snprintf(err, (size_t)errlen, "no number dialled"); return -1; }
     for (i = 0; i < pb->n; i++)
         if (sm2_strcaseeq(pb->e[i].number, num)) { *t = pb->e[i].t; return 0; }
+    /* a phone number nobody listed: the * entry, if there is one, with %s
+     * standing for the number (* = sip:%s@provider) */
+    if (num[strspn(num, "0123456789*#")] == 0)
+        for (i = 0; i < pb->n; i++)
+            if (!strcmp(pb->e[i].number, "*")) {
+                char host[sizeof t->host], *pct;
+                *t = pb->e[i].t;
+                pct = strstr(t->host, "%s");
+                if (pct) {
+                    size_t pre = (size_t)(pct - t->host), nl = strlen(num), post = strlen(pct + 2);
+                    if (pre + nl + post >= sizeof host) { snprintf(err, (size_t)errlen, "%s: too long", num); return -1; }
+                    memcpy(host, t->host, pre);
+                    memcpy(host + pre, num, nl);
+                    memcpy(host + pre + nl, pct + 2, post + 1);
+                    memcpy(t->host, host, pre + nl + post + 1);
+                }
+                return 0;
+            }
     if (sm2_target_parse(num, t, err, errlen) == 0) return 0;
     snprintf(err, (size_t)errlen, "%s is not in the phonebook", num);
     return -1;

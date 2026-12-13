@@ -7,7 +7,7 @@
  *   echo                      a local softmodem that answers and echoes
  *   telnet:host[:port]        a telnet host, port 23 by default
  *   tcp:host:port             a raw TCP socket, no telnet negotiation
- *   sip:user@host[:port]      a SIP call
+ *   sip:user@host[:port]      a SIP call (sip:NUMBER@ACCOUNT through an account)
  *   peer:host[:port]          another synthmodem2's audio line, port 6400
  *   port:name                 another modem port in this server
  *   hunt:name                 the first free port of a hunt group
@@ -15,7 +15,9 @@
  * The [phonebook] section maps numbers to targets.  A dial string that is not
  * in the phonebook is read as a target itself, so ATDT bbs.example.com:2323
  * works as it does in tcpser (a bare host:port, or a name with a dot, is
- * telnet).
+ * telnet).  An entry numbered * takes every phone number not listed, with %s
+ * in its target standing for the number: * = sip:%s@myprovider sends them
+ * all out through a SIP account.
  */
 #ifndef SM2_PHONEBOOK_H
 #define SM2_PHONEBOOK_H

@@ -14,7 +14,7 @@
 #include "loop.h"
 #include "log.h"
 
-#define MAX_WATCH  64
+#define MAX_WATCH  512
 #define MAX_TICK   64
 /* A real-time ticker this far behind (a stalled machine, a debugger) skips
  * ahead rather than firing a burst to catch up. */

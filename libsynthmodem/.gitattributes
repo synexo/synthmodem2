@@ -1,0 +1,6 @@
+# Normalise line endings; shell scripts and console scripts stay LF so they
+# run (and compare) the same on a Windows checkout.
+* text=auto
+*.sh  text eol=lf
+*.scr text eol=lf
+*.yml text eol=lf

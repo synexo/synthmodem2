@@ -5,7 +5,7 @@
 # and Windows run the test suite too.  Each job uploads its own artifact, and
 # the bundle job packs them per platform with the docs.  Give a release tag to
 # attach the bundles to that GitHub release as well.
-name: Build
+name: libsynthmodem
 
 on:
   workflow_dispatch:
@@ -14,6 +14,12 @@ on:
         description: "Existing release tag to attach bundles to (blank: artifacts only)"
         required: false
         default: ""
+
+# The library lives in libsynthmodem/; every step runs from there.  Paths
+# given to the artifact actions are relative to the checkout, not to it.
+defaults:
+  run:
+    working-directory: libsynthmodem
 
 jobs:
   # ==========================================================================
@@ -37,7 +43,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: logs-linux-gcc
-          path: build/*.log
+          path: libsynthmodem/build/*.log
 
       - name: Stage
         run: |
@@ -51,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: libsynthmodem-linux-x86_64
-          path: dist/
+          path: libsynthmodem/dist/
 
   # A second compiler catches what GCC lets through; test only, no artifact.
   linux-clang:
@@ -99,7 +105,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: libsynthmodem-windows-${{ matrix.arch }}-mingw
-          path: dist/
+          path: libsynthmodem/dist/
 
   # ==========================================================================
   # Windows: native MSVC, with the tests run on Windows itself
@@ -144,7 +150,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: logs-windows-msvc
-          path: build-msvc/*.log
+          path: libsynthmodem/build-msvc/*.log
           if-no-files-found: ignore
 
       - name: Stage
@@ -158,7 +164,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: libsynthmodem-windows-x86_64-msvc
-          path: dist/
+          path: libsynthmodem/dist/
 
   # ==========================================================================
   # DOS: Open Watcom, cross-compiled on Linux with makefile.wat
@@ -209,7 +215,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: dist/
+          path: libsynthmodem/dist/
 
   # ==========================================================================
   # DOS 16-bit with Borland C++ 4.5x in DOSBox: real mode, and protected mode
@@ -274,7 +280,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: dist/
+          path: libsynthmodem/dist/
 
   # ==========================================================================
   # Bundles: one archive per platform, binaries + library + header + docs
@@ -291,7 +297,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: libsynthmodem-*
-          path: dist
+          path: libsynthmodem/dist
 
       - name: Pack
         run: |
@@ -318,7 +324,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: libsynthmodem-bundles
-          path: release/
+          path: libsynthmodem/release/
 
       - name: Attach to release
         if: inputs.release_tag != ''
@@ -326,5 +332,5 @@ jobs:
         with:
           tag_name: ${{ inputs.release_tag }}
           files: |
-            release/*.tar.gz
-            release/*.zip
+            libsynthmodem/release/*.tar.gz
+            libsynthmodem/release/*.zip

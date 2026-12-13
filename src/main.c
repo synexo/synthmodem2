@@ -1,0 +1,142 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Joseph Quinn
+ *
+ * synthmodem2: an all-round virtual modem server.
+ *
+ * Reads the configuration, builds the modem ports it names, and runs the
+ * main loop until interrupted.
+ */
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "config.h"
+#include "dte.h"
+#include "log.h"
+#include "loop.h"
+#include "phonebook.h"
+#include "port.h"
+#include "version.h"
+
+#define MAX_PORTS 16
+
+static sm2_loop *g_loop;
+
+static void usage(FILE *f)
+{
+    fprintf(f,
+        "usage: synthmodem2 [options]\n"
+        "  -c, --config FILE   read the configuration from FILE\n"
+        "  -v, --verbose       more logging (twice for everything)\n"
+        "  -q, --quiet         errors only\n"
+        "      --fast          virtual time: calls run as fast as the CPU allows\n"
+        "      --check         read the configuration, say what would run, and exit\n"
+        "  -V, --version       print the version\n"
+        "  -h, --help          this text\n"
+        "\n"
+        "With no configuration file, one modem port runs on the console:\n"
+        "type AT commands, and ATDT echo to call a local answering modem.\n");
+}
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    if (g_loop) sm2_loop_stop(g_loop);
+}
+
+static int is_port_section(const char *s) { return strncmp(s, "port ", 5) == 0 && s[5]; }
+
+int main(int argc, char **argv)
+{
+    const char *cfgpath = NULL;
+    int verbose = 0, quiet = 0, fast = 0, check = 0, i, nports = 0, rc = 1, level;
+    char err[300];
+    sm2_cfg *cfg;
+    sm2_phonebook *pb = NULL;
+    sm2_port *ports[MAX_PORTS] = { 0 };
+    sm2_dte_stdio *console = NULL;
+
+    for (i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if ((!strcmp(a, "-c") || !strcmp(a, "--config")) && i + 1 < argc) cfgpath = argv[++i];
+        else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) verbose++;
+        else if (!strcmp(a, "-vv")) verbose += 2;
+        else if (!strcmp(a, "-q") || !strcmp(a, "--quiet")) quiet = 1;
+        else if (!strcmp(a, "--fast")) fast = 1;
+        else if (!strcmp(a, "--check")) check = 1;
+        else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
+            printf("synthmodem2 %s (libsynthmodem %s)\n", SM2_VERSION, sm_version());
+            return 0;
+        } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
+        else { fprintf(stderr, "synthmodem2: unknown option %s\n\n", a); usage(stderr); return 2; }
+    }
+
+    if (sm2_plat_init()) { fprintf(stderr, "synthmodem2: network start-up failed\n"); return 1; }
+
+    cfg = sm2_cfg_new();
+    if (cfgpath && sm2_cfg_load_file(cfg, cfgpath, err, sizeof err)) {
+        fprintf(stderr, "synthmodem2: %s\n", err);
+        goto done;
+    }
+
+    level = sm2_log_level_from_name(sm2_cfg_get(cfg, "general", "log", "info"));
+    if (level < 0) { fprintf(stderr, "synthmodem2: [general] log: use error, warn, info, debug or trace\n"); goto done; }
+    if (quiet) level = SM_LOG_ERROR;
+    level += verbose;
+    if (level > SM_LOG_TRACE) level = SM_LOG_TRACE;
+    sm2_log_init(level);
+
+    pb = sm2_phonebook_new(cfg, err, sizeof err);
+    if (!pb) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+
+    /* No port sections: one modem on the console. */
+    for (i = 0; i < sm2_cfg_nsections(cfg); i++)
+        if (is_port_section(sm2_cfg_section(cfg, i))) break;
+    if (i == sm2_cfg_nsections(cfg)) sm2_cfg_set(cfg, "port console", "dte", "stdio");
+
+    for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
+        const char *sec = sm2_cfg_section(cfg, i), *dte;
+        if (!is_port_section(sec)) continue;
+        dte = sm2_cfg_get(cfg, sec, "dte", "stdio");
+        if (!sm2_strcaseeq(dte, "stdio")) {
+            fprintf(stderr, "synthmodem2: [%s] dte = %s: only stdio exists so far\n", sec, dte);
+            goto done;
+        }
+        if (console || nports) {
+            fprintf(stderr, "synthmodem2: [%s]: only one port can use the console\n", sec);
+            goto done;
+        }
+        if (nports == MAX_PORTS) { fprintf(stderr, "synthmodem2: too many ports\n"); goto done; }
+        if (check) { printf("port %s: dte %s\n", sec + 5, dte); nports++; continue; }
+        if (!g_loop) g_loop = sm2_loop_new(fast);
+        ports[nports] = sm2_port_new(g_loop, sec + 5, pb, cfg, sec);
+        console = sm2_dte_stdio_new(g_loop, ports[nports++]);
+        if (!console) goto done;
+    }
+
+    if (check) {
+        printf("phonebook: %d entr%s\n", sm2_phonebook_size(pb), sm2_phonebook_size(pb) == 1 ? "y" : "ies");
+        printf("configuration OK\n");
+        rc = 0;
+        goto done;
+    }
+
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+    LOGI("server", "synthmodem2 %s, %d port%s, %d phonebook entr%s", SM2_VERSION, nports,
+         nports == 1 ? "" : "s", sm2_phonebook_size(pb), sm2_phonebook_size(pb) == 1 ? "y" : "ies");
+    for (i = 0; i < nports; i++) sm2_port_init(ports[i]);
+    sm2_loop_run(g_loop);
+    LOGI("server", "stopping");
+    rc = 0;
+
+done:
+    sm2_dte_stdio_free(console);
+    if (!check) for (i = 0; i < nports; i++) sm2_port_free(ports[i]);
+    sm2_loop_free(g_loop);
+    sm2_phonebook_free(pb);
+    sm2_cfg_free(cfg);
+    sm2_plat_done();
+    return rc;
+}

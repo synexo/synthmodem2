@@ -1,16 +1,8 @@
-# Build output
+# CMake build trees
 build*/
-b16/
-b32/
-bnt/
-dist/
-release/
-*.o
-*.obj
-*.a
-*.lib
-*.exe
-*.lbc
-*.err
-*.log
-*.zip
+out/
+CMakeUserPresets.json
+# Editors
+.vscode/
+.idea/
+*.swp

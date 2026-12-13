@@ -19,6 +19,7 @@
 #include "loop.h"
 #include "phonebook.h"
 #include "port.h"
+#include "impair.h"
 #include "net.h"
 #include "ppp.h"
 #include "sound.h"
@@ -133,6 +134,15 @@ int main(int argc, char **argv)
             printf("peer lines on %s ring %s\n", sm2_cfg_get(cfg, "peer", "listen", ""),
                    sm2_cfg_get(cfg, "peer", "target", "")[0] ? sm2_cfg_get(cfg, "peer", "target", "") : "the number dialled");
         if (sm2_cfg_get(cfg, "record", "dir", "")[0]) printf("recording calls to %s\n", sm2_cfg_get(cfg, "record", "dir", ""));
+        {
+            sm2_impair_cfg ic;
+            char line[200];
+            if (sm2_impair_read_cfg(cfg, &ic, err, sizeof err)) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+            if (sm2_impair_active(&ic)) {
+                sm2_impair_describe(&ic, line, sizeof line);
+                printf("the line: %s\n", line);
+            }
+        }
         {
             sm2_ppp_cfg pc;
             int nodes;

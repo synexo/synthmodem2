@@ -266,6 +266,10 @@ void      sm_hayes_speaker(const sm_hayes *h, int *mode, int *level);
 /* Flow control between the DTE and the modem, AT&K: 0 none, 3 RTS/CTS (the
  * default), 4 XON/XOFF.  The application applies it to its serial port. */
 int       sm_hayes_flow(const sm_hayes *h);
+/* An S register's value (ATSn?), -1 if there is no such register.  For an
+ * application that plays the dialling: S6 dial-tone wait, S8 comma pause,
+ * S11 tone length. */
+int       sm_hayes_sreg(const sm_hayes *h, int n);
 /* The serial rate the application locked the DTE port at, 0 (the default) for
  * none.  ATW0 and ATW1 report it in CONNECT; ATW2 (the default) and a modem
  * with no locked rate report the line rate.  ATW1 also gives CARRIER <rate>

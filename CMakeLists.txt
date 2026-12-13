@@ -41,6 +41,7 @@ else()
 endif()
 
 add_library(sm2core STATIC
+  src/audio.c
   src/bridge.c
   src/config.c
   src/conn.c
@@ -53,7 +54,10 @@ add_library(sm2core STATIC
   src/net.c
   src/phonebook.c
   src/plat.c
-  src/port.c)
+  src/port.c
+  src/record.c
+  src/speaker.c
+  src/tones.c)
 target_include_directories(sm2core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sm2core PUBLIC synthmodem)
 set_target_properties(sm2core PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
@@ -66,6 +70,41 @@ if(MSVC)
   target_compile_definitions(sm2core PUBLIC _CRT_SECURE_NO_WARNINGS)
 endif()
 
+# ---- sound output: miniaudio (third_party/miniaudio), or none -------------
+# miniaudio finds the system's sound API when it runs (WASAPI, ALSA,
+# PulseAudio, Core Audio), so nothing extra is needed to build.
+option(SM2_AUDIO "Play calls on a sound device" ON)
+find_package(Threads REQUIRED)
+if(SM2_AUDIO)
+  add_library(sm2audio STATIC src/audio_ma.c)
+  target_include_directories(sm2audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+                                              ${CMAKE_CURRENT_SOURCE_DIR}/third_party/miniaudio)
+  # third-party code, unmodified: its warnings are not ours to fix
+  if(MSVC)
+    target_compile_options(sm2audio PRIVATE /w)
+    target_compile_definitions(sm2audio PRIVATE _CRT_SECURE_NO_WARNINGS)
+  else()
+    target_compile_options(sm2audio PRIVATE -w)
+  endif()
+  target_link_libraries(sm2audio PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+  if(NOT WIN32 AND NOT APPLE)
+    target_link_libraries(sm2audio PUBLIC m)
+    include(CheckCSourceCompiles)
+    # 32-bit ARM needs libatomic for miniaudio's 64-bit atomics
+    set(CMAKE_REQUIRED_LIBRARIES atomic)
+    check_c_source_compiles("int main(void){return 0;}" SM2_HAVE_LIBATOMIC)
+    unset(CMAKE_REQUIRED_LIBRARIES)
+    if(SM2_HAVE_LIBATOMIC)
+      target_link_libraries(sm2audio PUBLIC atomic)
+    endif()
+  endif()
+else()
+  add_library(sm2audio STATIC src/audio_none.c)
+  target_include_directories(sm2audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_compile_options(sm2audio PRIVATE ${SM2_WARN})
+endif()
+target_link_libraries(sm2core PUBLIC sm2audio)
+
 add_executable(synthmodem2 src/main.c)
 target_link_libraries(synthmodem2 PRIVATE sm2core)
 set_target_properties(synthmodem2 PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
@@ -74,7 +113,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte exchange)
+  foreach(t config phonebook echo net dte exchange listen)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)

@@ -37,4 +37,7 @@ int       sm2_sock_read(sm2_sock s, void *buf, int n);
 int       sm2_sock_write(sm2_sock s, const void *buf, int n);
 int       sm2_sock_would_block(void);  /* the last error was EAGAIN-like */
 
+/* Make a directory; 0 if it exists now. */
+int       sm2_mkdir(const char *path);
+
 #endif

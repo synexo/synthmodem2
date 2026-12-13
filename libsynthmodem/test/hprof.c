@@ -125,6 +125,11 @@ int main(void)
     type(h2, "AT&K3Z0\r");
     check(sm_hayes_flow(h2) == 0, "&K comes back with the profile");
 
+    /* S registers for the application */
+    type(h2, "AT&FS11=70S8=3\r");
+    check(sm_hayes_sreg(h2, 11) == 70 && sm_hayes_sreg(h2, 8) == 3, "sm_hayes_sreg reads S8 and S11");
+    check(sm_hayes_sreg(h2, 99) == -1 && sm_hayes_sreg(h2, -1) == -1, "no such register");
+
     /* W: what CONNECT reports, with and without a locked serial rate */
     sm_hayes_free(h2);
     io.dial = dial;

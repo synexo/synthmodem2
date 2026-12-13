@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "audiodev.h"
 #include "config.h"
 #include "dte.h"
 #include "exchange.h"
@@ -18,6 +19,8 @@
 #include "loop.h"
 #include "phonebook.h"
 #include "port.h"
+#include "record.h"
+#include "speaker.h"
 #include "version.h"
 
 #define MAX_PORTS 16
@@ -33,6 +36,7 @@ static void usage(FILE *f)
         "  -q, --quiet         errors only\n"
         "      --fast          virtual time: calls run as fast as the CPU allows\n"
         "      --check         read the configuration, say what would run, and exit\n"
+        "      --list-audio    list the sound devices [speaker] device can name\n"
         "  -V, --version       print the version\n"
         "  -h, --help          this text\n"
         "\n"
@@ -52,11 +56,13 @@ static int is_port_section(const char *s) { return strncmp(s, "port ", 5) == 0 &
 int main(int argc, char **argv)
 {
     const char *cfgpath = NULL;
-    int verbose = 0, quiet = 0, fast = 0, check = 0, i, nports = 0, rc = 1, level;
+    int verbose = 0, quiet = 0, fast = 0, check = 0, list_audio = 0, i, nports = 0, rc = 1, level;
     char err[300];
     sm2_cfg *cfg;
     sm2_phonebook *pb = NULL;
     sm2_exchange *x = NULL;
+    sm2_speaker *speaker = NULL;
+    sm2_recorder *recorder = NULL;
     sm2_port *ports[MAX_PORTS] = { 0 };
     sm2_dte_stdio *console = NULL;
     sm2_dte *dtes[MAX_PORTS] = { 0 };
@@ -70,12 +76,15 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-q") || !strcmp(a, "--quiet")) quiet = 1;
         else if (!strcmp(a, "--fast")) fast = 1;
         else if (!strcmp(a, "--check")) check = 1;
+        else if (!strcmp(a, "--list-audio")) list_audio = 1;
         else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
             printf("synthmodem2 %s (libsynthmodem %s)\n", SM2_VERSION, sm_version());
             return 0;
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
         else { fprintf(stderr, "synthmodem2: unknown option %s\n\n", a); usage(stderr); return 2; }
     }
+
+    if (list_audio) return sm2_audiodev_list(stdout) < 0 ? 1 : 0;
 
     if (sm2_plat_init()) { fprintf(stderr, "synthmodem2: network start-up failed\n"); return 1; }
 
@@ -107,10 +116,18 @@ int main(int argc, char **argv)
                 sm2_cfg_get(cfg, sec, "address", "?"), sm2_cfg_get(cfg, sec, "target", "?"));
             else if (!strncmp(sec, "hunt ", 5)) printf("hunt group %s: %s\n", sec + 5, sm2_cfg_get(cfg, sec, "ports", ""));
         }
+        printf("speaker: %s, %s\n", sm2_cfg_get(cfg, "speaker", "device", "default"),
+               sm2_strcaseeq(sm2_cfg_get(cfg, "speaker", "calls", "ports"), "all") ? "every call" : "each port by ATM");
+        if (sm2_cfg_get(cfg, "record", "dir", "")[0]) printf("recording calls to %s\n", sm2_cfg_get(cfg, "record", "dir", ""));
     } else {
         g_loop = sm2_loop_new(fast);
         x = sm2_exchange_new(g_loop, pb, cfg, err, sizeof err);
         if (!x) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+        speaker = sm2_speaker_new(x, cfg, fast, err, sizeof err);
+        if (!speaker && err[0]) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+        sm2_exchange_set_speaker(x, speaker);
+        recorder = sm2_recorder_new(x, cfg, err, sizeof err);
+        if (!recorder && err[0]) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
     }
 
     for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
@@ -158,7 +175,9 @@ done:
     sm2_dte_stdio_free(console);
     for (i = 0; i < MAX_PORTS; i++) sm2_dte_free(dtes[i]);
     if (!check) for (i = 0; i < nports; i++) sm2_port_free(ports[i]);
-    sm2_exchange_free(x);
+    sm2_exchange_free(x);      /* the last calls' taps go here, so the speaker and recorder after */
+    sm2_speaker_free(speaker);
+    sm2_recorder_free(recorder);
     sm2_loop_free(g_loop);
     sm2_phonebook_free(pb);
     sm2_cfg_free(cfg);

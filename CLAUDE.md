@@ -41,7 +41,9 @@ matters as much as the call.
 - **One thread drives the modems.** libsynthmodem is not thread-safe. Devices
   that cannot be polled on Windows (the console, serial ports, sound cards)
   get a reader thread that feeds a socket pair the main loop watches; only the
-  loop thread calls into the library.
+  loop thread calls into the library. The sound device's own thread
+  (miniaudio's) only takes finished blocks from a lock-free ring
+  (`audio_ma.c`).
 - **Time.** Modems count samples. Ports and audio lines are driven from 20 ms
   loop tickers; `--fast` (virtual time) must give the same calls as real time.
   Never read the wall clock inside a line or port; use `sm2_loop_now`.
@@ -60,9 +62,17 @@ matters as much as the call.
 - **Notifications come from the tick.** Ring, answered and ended reach an
   end from the exchange's tick, never from inside another end's callback, and
   calls are freed only once both ends have been told.
+- **Listening.** Taps and local sounds are mixed by the exchange's block
+  number (`sm2_exchange_block`), not by `now`: the loop runs one ticker's
+  catch-up in full before the next, so blocks of one moment can see
+  different `now`s. A port's speaker gate is read every block, so `ATM`,
+  `ATL` and carrier take effect at once. Call-progress tones live in
+  `tones.c` and are switched off by `[line] tones = no`.
+- **Third-party code** is kept unmodified under `third_party/` and compiled
+  with warnings off in its own target.
 - **Hayes behaviour belongs in the library** (`libsynthmodem/src/hayes.c`):
   AT commands, S-registers, profiles. The server only applies what the
-  library decides (`sm_hayes_flow`, `sm_hayes_speaker`, profile text).
+  library decides (`sm_hayes_flow`, `sm_hayes_speaker`, `sm_hayes_sreg`, profile text).
 
 ## Build and test
 
@@ -71,13 +81,15 @@ cmake -S . -B build && cmake --build build -j && ctest --test-dir build --output
 cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake && cmake --build build-win
 cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake   # tests run under qemu-arm
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=address,undefined"
+cmake -S . -B build-noaudio -DSM2_AUDIO=OFF                        # no sound device
 make -C libsynthmodem check        # the library's own suite, after any change in libsynthmodem/
 ```
 
 `tests/harness.h` drives a port with a captured DTE in virtual time;
 `tests/test_echo.c` and `tests/test_net.c` show whole calls with it, and
 `tests/test_exchange.c` several calls at once, hunt groups, taps and
-profiles. New lines
+profiles, and `tests/test_listen.c` the speaker (a captured mixer, checked
+with Goertzel filters), tones and WAV recording. New lines
 and DTE sides should get a test like them. A TCP connect takes a loop hold
 (`sm2_loop_hold`) so virtual time waits for the network.
 

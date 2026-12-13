@@ -30,6 +30,8 @@
  *                       mode = telnet (default) or raw
  *                       callers = 4      callers at once
  *                       bypass = no      yes: data calls, no modem audio
+ *   [line]              tones = yes      call-progress sounds: dial tone,
+ *                                        DTMF and ring-back (no: silence)
  * A port's own listen setting is a listener whose target is that port.
  */
 #ifndef SM2_EXCHANGE_H
@@ -63,6 +65,10 @@ void sm2_exchange_remove_port(sm2_exchange *x, const char *name);
 sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number,
                             char *err, int errlen);
 
+/* Whether a number goes anywhere now, without dialling it: 0, or -1 with
+ * err saying why.  A port checks before it plays its dialling. */
+int  sm2_exchange_check(sm2_exchange *x, const char *number, char *err, int errlen);
+
 /* Run fn for every new call, before it starts: to add taps. */
 typedef void (*sm2_call_hook)(void *ctx, sm2_call *c);
 int  sm2_exchange_on_call(sm2_exchange *x, sm2_call_hook fn, void *ctx);
@@ -77,5 +83,15 @@ int  sm2_exchange_listen_port(const sm2_exchange *x, const char *name);
 
 int  sm2_exchange_ncalls(const sm2_exchange *x);    /* calls in progress */
 int  sm2_exchange_nlisteners(const sm2_exchange *x);
+
+/* The exchange's clock in 20 ms blocks: every call's audio of one tick has
+ * the same block number, which the speaker mixes by. */
+long long sm2_exchange_block(const sm2_exchange *x);
+/* [line] tones: whether ports play dialling and calls play ring-back. */
+int  sm2_exchange_tones(const sm2_exchange *x);
+/* The speaker ports listen through, NULL for none (see speaker.h). */
+struct sm2_speaker;
+void sm2_exchange_set_speaker(sm2_exchange *x, struct sm2_speaker *s);
+struct sm2_speaker *sm2_exchange_speaker(const sm2_exchange *x);
 
 #endif

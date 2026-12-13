@@ -14,6 +14,7 @@
 #include "log.h"
 #include "net.h"
 #include "synthmdm.h"
+#include "tones.h"
 
 #define RING_MS 6000
 #define MAX_NAMES 64
@@ -33,6 +34,7 @@ struct sm2_call {
     sm2_end_why why_caller, why_answerer;
     sm2_tap taps[SM2_CALL_MAX_TAPS];
     int ntaps;
+    sm2_tone ringback;       /* what the caller hears while it rings */
     sm2_call *next;
 };
 
@@ -63,6 +65,9 @@ struct sm2_exchange {
     int nhooks;
     int echo_nodes, echo_busy;
     int gw_nodes, gw_busy;
+    long long block;         /* 20 ms blocks since start: the clock taps mix by */
+    int tones;               /* [line] tones: ring-back on audio calls */
+    struct sm2_speaker *speaker;
 };
 
 /* ---- calls, from their ends ---- */
@@ -171,6 +176,7 @@ static void step_call(sm2_call *c, long long now)
         if (c->caller) c->caller->ops->tx(c->caller, a, SM_BLOCK);
         else memset(a, 0, sizeof a);
         memset(b, 0, sizeof b);
+        if (c->x->tones) sm2_tone_add(&c->ringback, b, SM_BLOCK);
         tap_audio(c, SM2_TO_ANSWERER, a, SM_BLOCK);
         tap_audio(c, SM2_TO_CALLER, b, SM_BLOCK);
         if (c->caller) c->caller->ops->rx(c->caller, b, SM_BLOCK);
@@ -239,6 +245,7 @@ static void tick(void *ctx, long long now)
 {
     sm2_exchange *x = (sm2_exchange *)ctx;
     sm2_call *c;
+    x->block++;
     for (c = x->calls; c; c = c->next)
         if (c->state != SM2_CALL_DONE) step_call(c, now);
     /* new calls made from here go to the head of the list; they run next tick */
@@ -279,6 +286,33 @@ static int offer_port(sm2_call *c, port_reg *p)
     return 0;
 }
 
+/* Where a number goes, if anywhere it can go now. */
+static int check(sm2_exchange *x, const char *number, sm2_target *t, char *err, int errlen)
+{
+    if (sm2_phonebook_lookup(x->pb, number, t, err, errlen)) return -1;
+    switch (t->kind) {
+    case SM2_T_PORT:
+        if (!find_port(x, t->name)) { snprintf(err, (size_t)errlen, "no port is named %s", t->name); return -1; }
+        break;
+    case SM2_T_HUNT:
+        if (!find_hunt(x, t->name)) { snprintf(err, (size_t)errlen, "no hunt group is named %s", t->name); return -1; }
+        break;
+    case SM2_T_SIP:
+    case SM2_T_PEER:
+        snprintf(err, (size_t)errlen, "%s lines are not built yet", sm2_target_kind_name(t->kind));
+        return -1;
+    default:
+        break;
+    }
+    return 0;
+}
+
+int sm2_exchange_check(sm2_exchange *x, const char *number, char *err, int errlen)
+{
+    sm2_target t;
+    return check(x, number, &t, err, errlen);
+}
+
 sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number,
                             char *err, int errlen)
 {
@@ -287,21 +321,7 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
     char desc[300], why[200];
     int i;
 
-    if (sm2_phonebook_lookup(x->pb, number, &t, err, errlen)) return NULL;
-    switch (t.kind) {
-    case SM2_T_PORT:
-        if (!find_port(x, t.name)) { snprintf(err, (size_t)errlen, "no port is named %s", t.name); return NULL; }
-        break;
-    case SM2_T_HUNT:
-        if (!find_hunt(x, t.name)) { snprintf(err, (size_t)errlen, "no hunt group is named %s", t.name); return NULL; }
-        break;
-    case SM2_T_SIP:
-    case SM2_T_PEER:
-        snprintf(err, (size_t)errlen, "%s lines are not built yet", sm2_target_kind_name(t.kind));
-        return NULL;
-    default:
-        break;
-    }
+    if (check(x, number, &t, err, errlen)) return NULL;
 
     c = (sm2_call *)calloc(1, sizeof *c);
     if (!c) abort();
@@ -314,6 +334,7 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
     c->data = caller->bypass;
     c->state = SM2_CALL_RINGING;
     c->next_ring = sm2_loop_now(x->loop);      /* the first ring at once */
+    sm2_tone_start(&c->ringback, SM2_TONE_RINGBACK);   /* its cadence keeps time with the rings */
     c->next = x->calls;
     x->calls = c;
     x->ncalls++;
@@ -470,6 +491,10 @@ int sm2_exchange_listen_port(const sm2_exchange *x, const char *name)
 }
 
 int sm2_exchange_ncalls(const sm2_exchange *x) { return x->ncalls; }
+long long sm2_exchange_block(const sm2_exchange *x) { return x->block; }
+int  sm2_exchange_tones(const sm2_exchange *x) { return x->tones; }
+void sm2_exchange_set_speaker(sm2_exchange *x, struct sm2_speaker *s) { x->speaker = s; }
+struct sm2_speaker *sm2_exchange_speaker(const sm2_exchange *x) { return x->speaker; }
 int sm2_exchange_nlisteners(const sm2_exchange *x) { return x->nlisteners; }
 sm2_loop *sm2_exchange_loop(const sm2_exchange *x) { return x->loop; }
 
@@ -545,7 +570,12 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
     x->pb = pb;
     x->echo_nodes = 4;
     x->gw_nodes = 8;
+    x->tones = 1;
     if (cfg) {
+        if (yesno(sm2_cfg_get(cfg, "line", "tones", "yes"), &x->tones)) {
+            snprintf(err, (size_t)errlen, "[line] tones: use yes or no");
+            goto fail;
+        }
         if (nodes(cfg, "service echo", 4, &x->echo_nodes, err, errlen) ||
             nodes(cfg, "service gateway", 8, &x->gw_nodes, err, errlen)) goto fail;
         for (i = 0; i < sm2_cfg_nsections(cfg); i++) {

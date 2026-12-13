@@ -10,6 +10,11 @@
 #include "exchange.h"
 #include "log.h"
 #include "port.h"
+#include "speaker.h"
+#include "tones.h"
+
+#define DIAL_TONE_MS 800      /* dial tone heard before the first digit */
+#define BUSY_BLOCKS  100      /* the busy tone after BUSY: 2 s */
 
 struct sm2_port {
     sm2_end end;             /* the port's side of a call, either side */
@@ -28,6 +33,16 @@ struct sm2_port {
     int has_listener;
     int data_up_pending;     /* an answered data call: CONNECT on the next tick */
     int quit_when_idle;
+    /* listening and dialling */
+    sm2_speaker *spk;        /* NULL: no speaker, or [speaker] calls = all */
+    sm2_speaker_tap *stap;   /* the speaker on this port's call */
+    int carrier;             /* the call's modems have connected (for ATM1) */
+    int dialing;             /* playing the dial tone and DTMF before the call */
+    sm2_dialer dialer;
+    char number[128];
+    sm2_tone local;          /* the busy tone, played off the line */
+    int local_blocks;
+    float local_gain;
 };
 
 /* ---- stored profiles, kept in a file ---- */
@@ -69,6 +84,36 @@ static void on_profile_saved(void *ctx)
     fclose(f);
 }
 
+/* ---- the speaker, under ATM and ATL ---- */
+
+/* The gain for the line now: M0 never, M1 until carrier, M2 always, M3
+ * after dialling until carrier; L0 to L3 from quiet to loud. */
+static float gain_now(const sm2_port *p)
+{
+    static const float LEVEL[4] = { 0.15f, 0.3f, 0.6f, 1.0f };
+    int mode = 1, level = 2;
+    if (!p->spk || !sm_hayes_offhook(p->h)) return 0;
+    sm_hayes_speaker(p->h, &mode, &level);
+    if (level < 0) level = 0;
+    if (level > 3) level = 3;
+    if (mode == 0) return 0;
+    if (p->carrier ? mode != 2 : (mode == 3 && p->dialing)) return 0;
+    return LEVEL[level] * sm2_speaker_volume(p->spk);
+}
+
+static float gate(void *ctx) { return gain_now((const sm2_port *)ctx); }
+
+static void listen_to(sm2_port *p, sm2_call *c)
+{
+    if (p->spk && !p->bypass && !p->stap) p->stap = sm2_speaker_attach(p->spk, c, gate, p);
+}
+
+static void stop_listening(sm2_port *p)
+{
+    sm2_speaker_detach(p->stap);         /* the tap itself goes with the call */
+    p->stap = NULL;
+}
+
 /* ---- the port as an end of a call ---- */
 
 static int calling(const sm2_port *p) { return p->end.call && sm2_call_caller(p->end.call) == &p->end; }
@@ -101,6 +146,12 @@ static void e_ended(sm2_end *e, sm2_end_why why)
 {
     sm2_port *p = (sm2_port *)e;
     p->data_up_pending = 0;
+    stop_listening(p);
+    if (why == SM2_END_BUSY && !p->bypass && sm2_exchange_tones(p->x)) {
+        p->local_gain = gain_now(p);     /* as the line was heard: before BUSY puts it on hook */
+        if (p->local_gain > 0) { sm2_tone_start(&p->local, SM2_TONE_BUSY); p->local_blocks = BUSY_BLOCKS; }
+    }
+    p->carrier = 0;
     if (why == SM2_END_BUSY) sm_hayes_line_busy(p->h);
     else sm_hayes_line_dropped(p->h);     /* also: a caller who gave up ringing */
 }
@@ -110,23 +161,44 @@ static const sm2_end_ops END_OPS = { e_tx, e_rx, e_data, e_room, NULL, e_ring, e
 static int offer(void *ctx, sm2_call *c, sm2_end **end)
 {
     sm2_port *p = (sm2_port *)ctx;
-    (void)c;
     if (p->end.call || sm_hayes_offhook(p->h)) return SM2_END_BUSY;
     *end = &p->end;
+    p->carrier = 0;
+    listen_to(p, c);
     return 0;
 }
 
 /* ---- the sm_hayes_io callbacks ---- */
 
+static int place_call(sm2_port *p, const char *number)
+{
+    char err[200];
+    sm2_call *c = sm2_exchange_dial(p->x, &p->end, number, err, sizeof err);
+    if (!c) { LOGI(p->name, "dial %s: %s", number, err); return -1; }
+    listen_to(p, c);
+    return 0;
+}
+
 static int on_dial(void *ctx, const char *number)
 {
     sm2_port *p = (sm2_port *)ctx;
     char err[200];
-    if (!sm2_exchange_dial(p->x, &p->end, number, err, sizeof err)) {
+    p->carrier = 0;
+    p->local_blocks = 0;
+    if (sm2_exchange_check(p->x, number, err, sizeof err)) {
         LOGI(p->name, "dial %s: %s", number, err);
         return SM_LINE_FAIL;
     }
-    return SM_LINE_RINGING;
+    /* A phone number is dialled as a phone line hears it, dial tone and
+     * DTMF, and the call is placed when the last digit has gone. */
+    if (sm2_exchange_tones(p->x) && !p->bypass && sm2_is_phone_number(number)) {
+        int s11 = sm_hayes_sreg(p->h, 11), s8 = sm_hayes_sreg(p->h, 8);
+        snprintf(p->number, sizeof p->number, "%s", number);
+        sm2_dialer_start(&p->dialer, number, DIAL_TONE_MS, s11 > 0 ? s11 : 95, s8 >= 0 ? s8 * 1000 : 2000);
+        p->dialing = 1;
+        return SM_LINE_RINGING;
+    }
+    return place_call(p, number) ? SM_LINE_FAIL : SM_LINE_RINGING;
 }
 
 static int on_answer(void *ctx)
@@ -143,8 +215,11 @@ static void on_hangup(void *ctx)
 {
     sm2_port *p = (sm2_port *)ctx;
     LOGD(p->name, "on hook");
+    stop_listening(p);
     if (p->end.call) sm2_call_leave(p->end.call, &p->end);
     p->data_up_pending = 0;
+    p->dialing = 0;
+    p->carrier = 0;
 }
 
 static void to_dte(void *ctx, const sm_u8 *data, sm_i32 n)
@@ -162,6 +237,7 @@ static sm_i32 to_line(void *ctx, const sm_u8 *data, sm_i32 n)
 static void on_event(void *ctx, const sm_modem_event *e)
 {
     sm2_port *p = (sm2_port *)ctx;
+    if (e->type == SM_EVT_CONNECTED) p->carrier = 1;
     if (e->type == SM_EVT_CONNECTED)
         LOGI(p->name, "connected: %ld %s %s%s%s", (long)e->info->bps, sm_protocol_name(e->info->protocol),
              e->info->error_control, e->info->compression ? "/" : "",
@@ -179,6 +255,12 @@ static void tick(void *ctx, long long now)
     float out[SM_BLOCK], in[SM_BLOCK];
     (void)now;
 
+    if (p->local_blocks > 0) {
+        memset(out, 0, sizeof out);
+        sm2_tone_add(&p->local, out, SM_BLOCK);
+        sm2_speaker_local(p->spk, out, SM_BLOCK, p->local_gain);
+        p->local_blocks--;
+    }
     if (p->data_up_pending) { p->data_up_pending = 0; sm_hayes_data_up(p->h, p->speed); }
     /* the exchange runs the audio of a call this port dialled or answered */
     if (c && !sm2_call_is_data(c) && (calling(p) || sm2_call_state_of(c) == SM2_CALL_UP)) return;
@@ -188,10 +270,19 @@ static void tick(void *ctx, long long now)
         if (p->quit_when_idle && !sm_hayes_offhook(p->h) && !p->end.call) sm2_loop_stop(p->loop);
         return;
     }
-    /* off hook with no line */
+    /* off hook with no line: dialling, or a modem waiting */
     sm_hayes_tx(p->h, out, SM_BLOCK);
     memset(in, 0, sizeof in);
     sm_hayes_rx(p->h, in, SM_BLOCK);
+    if (p->dialing && sm_hayes_offhook(p->h)) {
+        float g = gain_now(p);
+        int more = sm2_dialer_run(&p->dialer, in, SM_BLOCK);
+        if (g > 0) sm2_speaker_local(p->spk, in, SM_BLOCK, g);
+        if (!more) {
+            p->dialing = 0;
+            if (place_call(p, p->number)) sm_hayes_line_dropped(p->h);
+        }
+    }
 }
 
 /* ---- public ---- */
@@ -256,6 +347,10 @@ sm2_port *sm2_port_new(sm2_exchange *x, const char *name, const sm2_cfg *cfg,
             p->has_listener = 1;
         }
     }
+    {
+        sm2_speaker *spk = sm2_exchange_speaker(x);
+        if (sm2_speaker_for_ports(spk)) p->spk = spk;
+    }
     p->h = sm_hayes_new(&IO, p);
     load_profiles(p);
     p->ticker = sm2_loop_add_ticker(p->loop, 20, tick, p);
@@ -273,6 +368,7 @@ void sm2_port_free(sm2_port *p)
     sm2_loop_remove_ticker(p->loop, p->ticker);
     if (p->has_listener) sm2_exchange_unlisten(p->x, p->name);
     sm2_exchange_remove_port(p->x, p->name);
+    stop_listening(p);
     if (p->end.call) sm2_call_leave(p->end.call, &p->end);
     sm_hayes_free(p->h);
     free(p);

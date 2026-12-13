@@ -1,17 +1,333 @@
 # synthmodem2
 
-An all-round virtual modem server for Windows and Linux. Anything that
-speaks Hayes AT commands (a terminal program, a DOS game in DOSBox, a BBS, a
-serial port on an old machine) thinks it is talking to a real modem, and
-synthmodem2 connects the call to almost anything else.
+A software modem server for Windows and Linux. Anything that speaks Hayes AT
+commands thinks it has a real modem: a terminal program, a DOS game in
+DOSBox, a BBS, or an old computer on a serial cable. synthmodem2 connects
+its calls to telnet BBSes, real phone numbers over SIP, other modems, a
+dial-up internet link, or any program you point it at.
 
-Its heart is a real software modem,
-[libsynthmodem](libsynthmodem/README.md) (V.21 through V.90, V.42, V.42bis
-and V.44). Every call is modem audio: the modem you dial from trains against
-another modem's signal at the speed your `AT+MS` settings allow, exactly as
-on a phone line, and you can listen to it on your speakers or record it.
+Every call is real modem audio. The modems come from
+[libsynthmodem](libsynthmodem/README.md), a software modem library (V.21
+through V.90, with V.42, V.42bis and V.44) that lives in this repository and
+can be used on its own. The modem you dial from trains against the far
+modem's signal, exactly as on a phone line, and you can listen to the call
+or record it. A bypass mode skips the audio for plain data calls, as tcpser
+does.
 
-## Two sides
+## What you can use it for
+
+| You want to | Start here |
+|---|---|
+| Join two programs, or two machines, with a modem link (netcat at each end) | [Two programs over a modem link](#two-programs-over-a-modem-link) |
+| Give DOSBox or DOSBox-X a modem that dials BBSes | [A modem for DOSBox and DOSBox-X](#a-modem-for-dosbox-and-dosbox-x) |
+| Give SyncTERM, minicom or an emulator a modem on a virtual COM port | [A modem for a terminal program](#a-modem-for-a-terminal-program) |
+| Use a Raspberry Pi as an external modem for a retro computer | [An external modem on a serial cable](#an-external-modem-on-a-serial-cable) |
+| Dial real phone numbers from any of the above | [Dialling real numbers over SIP](#dialling-real-numbers-over-sip) |
+| Let a real modem (a C64 through an ATA, say) reach telnet BBSes | [A telnet gateway for real modems](#a-telnet-gateway-for-real-modems) |
+| Run a dial-up BBS with several lines, on a phone number or the network | [A dial-up BBS with several lines](#a-dial-up-bbs-with-several-lines) |
+| Put a dialling computer on the internet with PPP or SLIP | [Dial-up internet](#dial-up-internet) |
+| Plug a real modem into a sound card as its phone line | [A real modem on a sound card](#a-real-modem-on-a-sound-card) |
+| Reach your own service (an FTP gateway, a game server) with no code | [Your own service, without code](#your-own-service-without-code) |
+| Hear, record or watch the calls | [Listening, recording and watching](#listening-recording-and-watching) |
+| Build on it in C | [Extending synthmodem2](#extending-synthmodem2) |
+
+Fax is out of scope: the library has no fax protocols, so fax machines are
+left to an ATA's own passthrough.
+
+## Quick start
+
+With no settings at all, one modem runs on the console. Type AT commands:
+`ATDT echo` calls a local modem that answers and echoes what you type, and
+`ATDT host:port` calls a telnet BBS through a gateway modem:
+
+```
+$ synthmodem2
+ATDT bbs.example.com:23
+CONNECT 56000
+```
+
+The CONNECT takes as long as a real modem's handshake: about 8 seconds for
+V.90, less with `AT+MS=V32B` and the like. `+++` (with a second's pause
+either side) returns to command mode, and `ATH` hangs up. The modem's AT
+commands are listed in
+[libsynthmodem's README](libsynthmodem/README.md#at-commands).
+
+Everything can be set up on the command line, in a configuration file, or
+both. The recipes below use whichever is shorter; any setting can move from
+one to the other (see [settings on the command line](#settings-on-the-command-line)).
+
+## Use cases
+
+### Two programs over a modem link
+
+A calling modem on machine A and an answering modem on machine B, with V.90
+audio between them over the network. Whatever connects to A's port 2001
+gets the calling modem. B's answering modem passes the data on to whatever
+listens on B's port 9000. No SIP is needed.
+
+```
+B$ nc -l -p 9000 > received.txt &
+B$ synthmodem2 --no-console --peer 6400=tcp:127.0.0.1:9000
+A$ synthmodem2 --no-console --listen 2001=peer:b.example.net:6400,raw
+A$ nc -N 127.0.0.1 2001 < file.txt
+```
+
+`raw` passes bytes untouched (the default is telnet). A raw listener holds
+what the program sends until the modems have connected (about 10 seconds),
+so it can start piping at once. Both machines can be the same one. The
+[peer lines](#two-instances-peer-lines) section has the details, and a
+listener can also ring a modem port so a program on the far end answers
+with `ATA`.
+
+### A modem for DOSBox and DOSBox-X
+
+DOSBox and DOSBox-X can open a serial port to a TCP address as a null
+modem. Point it at a port with a TCP serial line:
+
+```
+synthmodem2 --port dosbox=tcp:127.0.0.1:5000 -n '1=telnet:bbs.example.com'
+```
+```
+# dosbox.conf or dosbox-x.conf
+[serial]
+serial1 = nullmodem server:127.0.0.1 port:5000 transparent:1
+```
+
+In DOS, the terminal program or game dials COM1's modem with `ATDT` as
+usual. `ATDT1` uses the phonebook line above, and `ATDT bbs.example.com:23`
+works too. Even a batch file can dial with `ECHO ATDT1>COM1`. While DOSBox
+is connected the modem sees DTR on. When it disconnects, DTR drops and the
+call hangs up (per `AT&D`). Keep `transparent:1`, so DOSBox passes bytes
+unchanged.
+
+DOSBox's other serial mode, `serial1 = modem`, is DOSBox's own simple modem,
+which opens a telnet connection itself: no modem audio, no synthmodem2. Use
+`nullmodem` to get a real modem. DOSBox-X's `directserial` mode needs a real
+serial port, so on one machine `nullmodem` is the way. A real DOSBox-X
+dialling a BBS this way is one of the [end-to-end tests](#tests).
+
+### A modem for a terminal program
+
+On Linux, a `pty:` serial line makes a pseudo-terminal and a link to it,
+which SyncTERM, minicom, or an emulator's serial port opens as if it were a
+modem:
+
+```
+synthmodem2 --port vcom=pty:/tmp/vmodem0
+```
+
+On Windows, install [com0com](https://com0com.sourceforge.net/), which makes
+a pair of linked virtual COM ports. Give synthmodem2 one end and your program
+the other:
+
+```
+synthmodem2 --port vcom=serial:CNCA0      # your program opens CNCB0
+```
+
+The program then has a full Hayes modem: `AT` commands, `ATDT` to any
+number in the phonebook or any `host:port`, two stored profiles with
+`AT&W`, and the speaker. In SyncTERM, set the modem device to
+`/tmp/vmodem0` (or `CNCB0`), and give a BBS entry the connection type
+Modem with its phone number or `host:port` as the address.
+
+### An external modem on a serial cable
+
+A machine with an RS-232 port (a retro PC, a CoCo, an Amiga) can use
+synthmodem2 as its external modem over a null-modem cable, for instance
+from a Raspberry Pi with a USB-serial adapter. It works like a WiFi modem,
+but with real modem protocols: the machine's terminal program dials, and the
+call is modem audio trained at whatever `AT+MS` allows.
+
+```ini
+[port retro]
+dte = serial:/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A1234-if00-port0   ; or serial:COM3
+baud = 19200          ; the serial side stays locked here, whatever the line rate
+lines = yes           ; DCD on the cable follows the carrier; their DTR is read
+profile = retro.profile
+```
+
+- **Flow control** follows `AT&K`: `&K3` RTS/CTS (the default), `&K4`
+  XON/XOFF, `&K0` none. A cable with only TX, RX and ground needs `AT&K0`
+  in `init` or the saved profile.
+- **Speeds.** The serial rate stays locked at `baud`. `ATW2` (the default)
+  makes CONNECT report the line rate, `ATW0` the serial rate, and `ATW1`
+  adds `CARRIER` and `PROTOCOL` lines first.
+- **Wiring.** Use a null-modem cable crossing TX/RX and RTS/CTS, with each
+  side's DTR tied to the other's DSR and DCD. A PC serial port has no RI
+  output, so rings come only as the RING text.
+- **Adapters.** FTDI chips pass every control line reliably. PL2303 and
+  CH340 work, but cheap clones may ignore hardware flow control. Use the
+  stable `/dev/serial/by-id/` path.
+
+[contrib/external-modem.ini](contrib/external-modem.ini) is a commented
+example, and [contrib/synthmodem2.service](contrib/synthmodem2.service) runs
+it under systemd on a headless box, with saved profiles kept in
+`/var/lib/synthmodem2`.
+
+### Dialling real numbers over SIP
+
+Any of the modems above can dial real phone numbers through a SIP
+provider's account, and reach real modems anywhere:
+
+```ini
+[port vcom]
+dte = pty:/tmp/vmodem0       ; or tcp:, serial:, as above
+
+[sip account voip]
+server = sip.example.net
+user = 15551234567
+password = secret
+
+[phonebook]
+* = sip:%s@voip              ; every number not listed goes out through the account
+```
+```
+synthmodem2 -c dial-out.ini
+```
+
+`ATDT 15559876543` now dials that number, and CONNECT comes once the far
+modem has trained. Numbers listed in the phonebook still go where they say,
+so `1 = telnet:bbs.example.com` can sit beside the `*` line. An ATA on your
+own network can be dialled straight, with no provider:
+`2 = sip:modem@192.168.1.50`. The [SIP](#sip-real-phone-numbers-and-atas)
+section has every setting.
+
+### A telnet gateway for real modems
+
+A real modem plugs into an ATA's phone socket. The ATA sends its calls to
+synthmodem2, whose gateway modems answer and carry each call's data on to a
+telnet BBS chosen by the number dialled. Up to eight callers at once by
+default.
+
+```ini
+[sip]
+listen = 5060
+
+[phonebook]
+1 = telnet:bbs.example.net:23
+2 = telnet:another.example.org:6400
+3 = ssh:shell.example.com
+```
+```
+synthmodem2 --no-console -c gateway.ini
+```
+
+Set the ATA to send calls straight to this machine's address with no
+registration (often called the outbound proxy, and "make calls without
+registration"). Give it G.711 mu-law as its only codec, and turn silence
+suppression and echo cancellation off. On a Commodore 64, `ATDT1` then
+reaches the first BBS. More callers at once: raise `[service gateway] nodes`
+and `[sip] calls`. With a provider account (`register = yes`) the gateway
+gets a real phone number that any modem can call.
+
+### A dial-up BBS with several lines
+
+The BBS's nodes are modem ports: each node program opens one, as it would a
+real modem, and answers when it rings. Callers come from a phone number
+through a SIP provider, from the network, or both, and a hunt group gives
+each caller the first free node.
+
+```ini
+[port node1]
+dte = tcp:127.0.0.1:5001   ; node 1's door: a TCP serial line, a COM port or a pty
+init = S0=1                ; answer on the first ring
+[port node2]
+dte = tcp:127.0.0.1:5002
+init = S0=1
+
+[hunt nodes]
+ports = node1 node2
+
+[sip account voip]          ; callers dialling the BBS's phone number
+server = sip.example.net
+user = 15551234567
+password = secret
+register = yes
+target = hunt:nodes
+
+[listen bbs]                ; and callers from the network, each with a modem of its own
+address = 2323
+target = hunt:nodes
+```
+
+A caller who finds every node busy hears `BUSY`. Network callers can be a
+telnet client, another modem server's `ATDT`, or anything that opens a TCP
+connection: each one gets a calling modem, so the BBS always sees a real
+modem call. Two callers through a SIP provider, each reaching its own node,
+are one of the [end-to-end tests](#tests).
+
+### Dial-up internet
+
+A computer that dials a `ppp` or `slip` number gets on the network, as it
+did with an ISP: Windows Dial-Up Networking, Linux `pppd`, Trumpet Winsock
+or any SLIP client.
+
+```
+synthmodem2 --port pc=serial:/dev/ttyUSB0 -n 5550100=ppp
+```
+
+The network runs in user mode, like slirp: no root and no setup on the host.
+The caller gets 10.0.2.15, and this machine is at 10.0.2.2.
+[Dial-up networking](#dial-up-networking-ppp-and-slip) has the details.
+
+### A real modem on a sound card
+
+A sound card can be the phone line for a real modem, through a line
+simulator or a phone line interface. The modem dials out with DTMF, or is
+rung, at V.34 speeds:
+
+```ini
+[sound card]
+playback = USB Audio
+capture = USB Audio
+
+[phonebook]
+5551234 = telnet:bbs.example.com
+```
+
+See [a sound card as the phone line](#a-sound-card-as-the-phone-line).
+
+### Your own service, without code
+
+Any program that listens on a TCP port can be what a number reaches. The
+gateway modem answers, and the call's bytes go to the program untouched:
+
+```
+synthmodem2 --port vcom=pty:/tmp/vmodem0 -n 21=tcp:127.0.0.1:2121 -n 7=telnet:127.0.0.1:2323
+```
+
+`tcp:` is raw bytes, and `telnet:` speaks telnet. A program that reads stdin
+and writes stdout becomes a service with socat:
+
+```
+socat TCP-LISTEN:2121,reuseaddr,fork EXEC:./my-ftp-gateway
+```
+
+Each caller to number 21 gets its own copy of the program, talking to the
+modem's DTE. The other direction works too. A raw listener
+(`--listen 2001=hunt:nodes,raw`) gives any program that connects a calling
+modem, so a script can place calls into your BBS or test it. The
+dashboard's JSON (`/api/status`) lets a program watch the calls and hang
+them up.
+
+### Listening, recording and watching
+
+```
+synthmodem2 --port vcom=pty:/tmp/vmodem0 --record calls --dashboard
+```
+
+- **The speaker** plays each port's call as a real modem's speaker does,
+  under `ATM` and `ATL`, with dial tone, DTMF and ring-back. `[speaker]
+  calls = all` plays every call. See [listening](#listening).
+- **Recordings** are a WAV file per audio call, the caller on the left
+  channel and the answerer on the right.
+- **The dashboard** at <http://127.0.0.1:8080/> shows every call, port, line
+  and pool, refreshed each second, and can hang a call up. See [operator
+  dashboard](#operator-dashboard).
+- **A worse line** (`[line]` loss, noise, echo, hits) shows how the modems
+  cope. See [a worse line](#a-worse-line-noise-loss-echo-and-hits).
+
+## How it works
 
 synthmodem2 is built around the two ends of a phone call.
 
@@ -51,116 +367,13 @@ audio and makes a plain data call, as tcpser does.
 ```
 
 Every call has taps: anything can see each block of audio both ways, and
-the call's events. The speaker and the recorder are taps, and line noise
-will be one.
-
-## Status
-
-Built in steps, one pull request each:
-
-| Step | What | State |
-|---|---|---|
-| 1 | Foundation: CMake build for Windows and Linux, CI, main loop, config file, phonebook, console port, a local echo modem to call | done |
-| 2 | tcpser features over modem audio: serial ports, virtual COM ports, TCP for DOSBox, telnet and raw TCP through a gateway modem, network callers that ring, bypass | done |
-| 3 | Two sides joined by an exchange, many calls at once, service pools, hunt groups, listeners, stored profiles, a serial port as a real external modem (flow control, locked rate), ARM builds for a Raspberry Pi | done |
-| 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | done |
-| 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | done |
-| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | done |
-| 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | done |
-| 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | done |
-| 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | done |
-| 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | done |
-| 11 | Dialling out over TLS and SSH: the gateway modem's data to a telnet BBS over TLS, or an SSH login with a terminal | done |
-| 12 | A load benchmark: how many calls at once one CPU core carries, for each modulation | done |
-| 13 | An operator dashboard: a web page with the calls in progress, ports and lines, service pools, listeners, hunt groups and SIP and peer lines, and a button to hang a call up | done |
-
-DOS builds of the server are not planned for now; the library itself still
-builds for DOS (see its README). Fax is out of scope: the library has no fax
-protocol or fax modulations, so fax machines are left to an ATA's own
-passthrough.
-
-### Checked only in software so far
-
-CI and the tests run every call in software, one emulated modem against
-another. These still want a run on real equipment:
-
-| Area | What to try |
-|---|---|
-| Speaker | `ATM1` on a port, and `--list-audio` picking an output device |
-| Windows serial | a real COM port, and a com0com pair for a terminal program |
-| Serial external modem | a Raspberry Pi with a USB serial adapter serving a retro or modern PC |
-| Peer line | two machines on a network calling each other |
-| SIP | an ATA with a real modem plugged in; inbound calls from a provider; outbound V.34 and V.90 over a provider |
-| Caller ID | an ATA, or a real modem behind one, showing the caller's number and name |
-| Sound card | a real modem wired to the card, dialling and answering |
-| Dial-up networking | a real PC dialling in with PPP and with SLIP |
-| TLS and SSH | real BBSes over TLS and SSH; on Windows, TLS checked against the system certificate store |
-
-## Building
-
-You need CMake 3.13 or later and a C compiler: GCC or Clang on Linux, Visual
-Studio or MinGW-w64 on Windows.
-
-```
-cmake -S . -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release
-```
-
-With Python 3 present, the tests include end-to-end runs of the real
-program: two instances joined by a peer line with netcat at each end, a
-terminal dialling a telnet BBS, SIP calls straight between two instances and
-through a SIP provider to a two-line BBS, network callers to a multi-node
-BBS, a PPP link, and a real DOSBox-X dialling a BBS when it is installed.
-They take a few minutes; `ctest -LE e2e` leaves them out.
-
-Cross-compiling for Windows, or for 32-bit ARM Linux (a Raspberry Pi), from
-Linux:
-
-```
-cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
-cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake
-```
-
-CI builds and tests 64-bit ARM on an ARM runner and 32-bit ARM under QEMU,
-and keeps the binaries as artifacts; they run on Raspberry Pi OS Bookworm
-and later.
-
-`-DSM2_AUDIO=OFF` builds without the sound device (and without
-third_party/miniaudio); recording still works.
-
-Dialling out over TLS needs OpenSSL (1.1.1 or later), and over SSH, libssh
-(0.9 or later). Both are found when you configure, and the build goes ahead
-without either; `synthmodem2 --version` says which it has. On Debian, Ubuntu
-and Raspberry Pi OS:
-
-```
-sudo apt install libssl-dev libssh-dev
-```
-
-On Windows, install them with [vcpkg](https://vcpkg.io)
-(`vcpkg install openssl libssh`) and configure with
-`-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
-`-DSM2_TLS=OFF` and `-DSM2_SSH=OFF` leave them out on purpose.
+the call's events. The speaker, the recorder and the line impairments are
+taps.
 
 ## Running
 
-With no configuration file, one modem port runs on the console. Type AT
-commands; `ATDT echo` calls a local modem that answers and echoes what you
-type back to you, and `ATDT host:port` calls a telnet BBS through the
-gateway modem:
-
-```
-$ synthmodem2
-ATDT bbs.example.com:23
-CONNECT 56000
-```
-
-The CONNECT takes as long as a real modem's handshake (about 8 seconds for
-V.90, less with `AT+MS=V32B` and the like). `+++` (with a second's pause
-either side) returns to command mode, and `ATH` hangs up. The modem's AT
-commands are listed in
-[libsynthmodem's README](libsynthmodem/README.md#at-commands).
+The options; any [setting](#configuration) can also be given on the
+command line ([how](#settings-on-the-command-line)).
 
 ```
 synthmodem2 -c synthmodem2.ini     use a configuration file
@@ -170,214 +383,11 @@ synthmodem2 --fast                 virtual time: calls run as fast as the CPU al
 synthmodem2 --list-audio           list the sound devices the speaker and sound lines can use
 synthmodem2 --no-console           no console modem when the file has no [port]: a background service
 synthmodem2 --dashboard [[HOST:]PORT]   serve the operator dashboard (default 127.0.0.1:8080)
-synthmodem2 --port vcom=pty:/tmp/vmodem0 -n '*=telnet:%s'   settings on the command line (below)
+synthmodem2 --port vcom=pty:/tmp/vmodem0 -n 1=echo   any setting on the command line
 synthmodem2 --bench [CALLS[,MOD[,SECS]]]   how many calls at once one CPU core carries
 ```
 
-### Examples
-
-**A modem link between two programs.** Whatever connects to machine A's
-port 2001 gets a calling modem that dials machine B over a peer line; B's
-answering modem passes the data on to whatever listens on B's port 9000.
-Both modems are emulated, with V.90 audio between them.
-
-```
-B$ nc -l -p 9000 > received.txt &
-B$ synthmodem2 --no-console --peer 6400=tcp:127.0.0.1:9000
-A$ synthmodem2 --no-console --listen 2001=peer:b.example.net:6400,raw
-A$ nc -N 127.0.0.1 2001 < file.txt
-```
-
-A raw listener holds what the program sends until the modems have connected
-(about 10 seconds), so it can start piping at once.
-
-**SyncTERM dialling a real modem over SIP.** SyncTERM opens the virtual
-port as its modem and dials phone numbers through a SIP provider.
-
-```ini
-[port vcom]
-dte = pty:/tmp/vmodem0       ; Windows: serial:CNCA0, with SyncTERM on CNCB0 (com0com)
-
-[sip account voip]
-server = sip.example.net
-user = 15551234567
-password = secret
-
-[phonebook]
-* = sip:%s@voip              ; every number goes out through the account
-```
-```
-synthmodem2 -c syncterm-sip.ini
-```
-
-In SyncTERM, set the modem device to `/tmp/vmodem0` and give a BBS entry the
-connection type Modem and its phone number as the address; SyncTERM sends
-`ATDT` and the number, and CONNECT comes once the far modem has trained.
-
-**A telnet gateway for a Commodore 64 through an ATA.** The C64's own modem
-plugs into an ATA's phone socket; the ATA sends its calls to synthmodem2,
-and the number the C64 dials picks the BBS.
-
-```ini
-[sip]
-listen = 5060
-
-[phonebook]
-1 = telnet:bbs.example.net:23
-2 = telnet:another.example.org:6400
-```
-```
-synthmodem2 --no-console -c c64-gateway.ini
-```
-
-Set the ATA to send calls straight to this machine's address with no
-registration (often called outbound proxy, and "make calls without
-registration"), with G.711 mu-law as its only codec and silence suppression
-and echo cancellation off. On the C64, `ATDT1` reaches the first BBS.
-
-### How many calls a machine carries
-
-Every audio call runs one or two whole modems in software, so the number of
-calls at once is set by the CPU. `--bench` measures it on the machine at
-hand: it places CALLS calls (8 by default) to the echo service at once, with
-both modems held to MOD (`V32B` by default), waits until every call has
-connected, then sends data through them all for SECS seconds of line time (20)
-and times the CPU it took. No configuration file, network or sound card is
-used.
-
-```
-$ synthmodem2 --bench 8,V34,10
-all connected (CONNECT 33600) after 12.0 s of line, 3.30 s of CPU
-10 s of line took 0.72 s of CPU: 13.9x real time
-one core keeps up with about 110 such calls at once (220 modems)
-data: 250368 bytes sent, 245776 echoed back; 8 of 8 calls carried it
-```
-
-On one core of a small cloud machine (a release build), a call with both
-modems emulated costs very different amounts by modulation:
-
-| Modulation | Calls per core |
-|---|---|
-| V.22bis (2400) | about 330 |
-| V.34 (33600) | about 110 |
-| V.32bis (14400) | about 8 |
-
-V.32bis is by far the dearest, at about 14 times the CPU of a V.34 call. Training costs more than data: V.34's first 12 seconds take
-about four times the CPU of the same time carrying data, so many calls that
-connect at the same moment need headroom. A call to a real modem (a SIP line,
-a sound card, a serial port in bypass) runs one emulated modem, not two, so it
-should cost about half. All calls run on the one loop thread, so a machine with more
-cores carries no more calls yet.
-
-### Listening
-
-A modem port plays its calls on the computer's speaker the way a real
-modem's speaker does: from the dial tone, through the ringing and the
-handshake, until the modems connect (`ATM1`, the factory setting). `ATM0`
-keeps it quiet, `ATM2` leaves it on for the whole call, and `ATM3` stays
-quiet while dialling. `ATL0` to `ATL3` set the loudness, under the
-`[speaker] volume`.
-
-A port dials a phone number as a phone line hears it: dial tone, then each
-digit in DTMF (tone length from `S11`, a comma pauses for `S8` seconds), and
-the call is placed when the last digit has gone. While the far end rings,
-the caller hears ring-back; a busy number plays the busy tone after `BUSY`.
-Host names and addresses (`ATDT bbs.example.com:23`) are not dialled with
-tones, and nor are bypass ports' data calls.
-
-```ini
-[speaker]
-device = default      ; part of a device's name (see --list-audio), or none
-calls = ports         ; each port by its ATM; all: every audio call at once
-volume = 60           ; 0 to 100
-latency = 100         ; ms of sound held ahead of the device
-
-[record]
-dir = calls           ; record every audio call: calls/call-20261213-061502-7.wav
-```
-
-The speaker works on Windows (WASAPI, DirectSound), Linux (PulseAudio,
-ALSA, JACK) and macOS, found when synthmodem2 starts; nothing extra is needed
-to build. On a machine with no sound card, such as a headless Raspberry Pi,
-set `device = none`. With `calls = all` you hear every audio call the server
-carries, which suits a server whose callers come from the network.
-Recordings are 8 kHz 16-bit stereo WAV: the caller's modem on the left, the
-answerer's on the right, from the first ring to the hang-up. Data calls have
-no audio and are not recorded. In virtual time (`--fast`) the speaker is off;
-recording still works.
-
-### DOSBox
-
-Give the port a TCP DTE, and point a DOSBox serial port at it as a null
-modem:
-
-```ini
-[port dosbox]
-dte = tcp:127.0.0.1:5000
-```
-
-```
-# dosbox.conf
-[serial]
-serial1 = nullmodem server:127.0.0.1 port:5000 transparent:1
-```
-
-In DOS, the program's modem on COM1 dials with ATDT as usual. While DOSBox is
-connected the modem sees DTR on; when it disconnects, DTR drops and the call
-hangs up (per `AT&D`).
-
-### Terminal programs (virtual COM port)
-
-On Linux, a `pty:` DTE makes a pseudo-terminal and a symlink to it, which
-SyncTERM, minicom or an emulator's serial port opens as if it were a modem:
-
-```ini
-[port vcom]
-dte = pty:/tmp/vmodem0
-```
-
-On Windows, install [com0com](https://com0com.sourceforge.net/), which makes a
-pair of linked virtual COM ports. Give synthmodem2 one end and your program the
-other:
-
-```ini
-[port vcom]
-dte = serial:CNCA0      ; your program opens CNCB0 (or the COM names you gave them)
-```
-
-### A serial port as an external modem
-
-A machine with an RS-232 port (a retro PC, a CoCo, an Amiga) can use
-synthmodem2 as its external modem over a null-modem cable, for instance from
-a Raspberry Pi with a USB-serial adapter. It is a WiFi modem with real modem
-protocols: the machine's terminal program dials, and the call is modem audio
-trained at whatever `AT+MS` allows.
-
-```ini
-[port retro]
-dte = serial:/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A1234-if00-port0   ; or serial:COM3
-baud = 19200          ; the serial side stays locked here, whatever the line rate
-lines = yes           ; DCD on the cable follows the carrier; their DTR is read
-profile = retro.profile
-```
-
-- **Flow control** follows `AT&K`: `&K3` RTS/CTS (the default), `&K4`
-  XON/XOFF, `&K0` none. A cable with only TX, RX and ground needs `AT&K0`
-  in `init` or the saved profile.
-- **Speeds.** The serial rate stays locked at `baud`; `ATW2` (the default)
-  makes CONNECT report the line rate, `ATW0` the serial rate, and `ATW1` adds
-  `CARRIER` and `PROTOCOL` lines first.
-- **Wiring.** A null-modem cable crossing TX/RX and RTS/CTS, with each
-  side's DTR tied to the other's DSR and DCD. A PC serial port has no RI
-  output, so rings come only as the RING text.
-- **Adapters.** FTDI chips pass every control line reliably; PL2303 and
-  CH340 work, but cheap clones may ignore hardware flow control. Use the
-  stable `/dev/serial/by-id/` path.
-
-[contrib/external-modem.ini](contrib/external-modem.ini) is a commented
-example, and [contrib/synthmodem2.service](contrib/synthmodem2.service) runs
-it under systemd on a headless box, with saved profiles kept in
-`/var/lib/synthmodem2`.
+## More about each part
 
 ### Callers from the network
 
@@ -410,124 +420,6 @@ callers = 3
 Dialling `port:NAME` (or a number the phonebook maps to it) rings another
 modem port on the same server. Two terminal programs, or a terminal and a BBS
 in DOSBox, can call each other with full modem audio.
-
-### Caller ID
-
-A port that is rung shows who is calling between the first and second ring,
-as a modem on a phone line does, once its software asks with `AT+VCID=1`
-(or `AT#CID=1`, as many modems spell it):
-
-```
-RING
-
-DATE = 1213
-TIME = 1945
-NMBR = 5551234
-NAME = ALICE
-
-RING
-```
-
-`AT+VCID=2` gives the same as the raw Bell 202 MDMF message in hex, for
-software that decodes it itself, and `AT+VCID=0` (the factory setting) turns
-it off. Like other settings it is kept by `AT&W`. A port that answers on the
-first ring (`ATS0=1`) answers before the caller ID comes, as on a real line.
-
-Where the number and name come from:
-
-| Caller | Number | Name |
-|---|---|---|
-| a port | its `caller_number` | its `caller_name` |
-| a SIP call | the user of `P-Asserted-Identity` or `From` | its display name |
-| another instance (peer line) | the calling port's, passed along | the calling port's |
-| a network caller | none (`NMBR = O`) | its IP address |
-
-A number of `P` is withheld (`NMBR = P`), as is a SIP call with
-`Privacy: id` or from `anonymous`. Calling out through SIP, a port's name
-(and its number, when no account is used) goes in `From`, so an ATA shows
-it to the phone or modem it rings; through an account the provider sets the
-number, and `caller_number = P` asks it to withhold it.
-
-### A worse line: noise, loss, echo and hits
-
-Every audio call runs over a perfect line unless `[line]` says otherwise.
-Real lines were never perfect, and how a modem copes is half the story:
-whether it trains at 14400 or falls back, whether error correction saves
-the data. The impairments apply to both ways of every audio call, each way
-with its own noise:
-
-| Setting | |
-|---|---|
-| `loss` | the line's loss, 0 to 40 dB |
-| `noise` | white noise at this level, -90 to 0 dBm0 (`off` by default; -50 is a quiet line, -30 a bad one) |
-| `band` | `yes`: only 300 to 3400 Hz gets through, as on an analog phone line |
-| `echo` | the far end's echo, this many dB below the talker (6 to 60; `off` by default) |
-| `echo_delay` | how late the echo comes back, 20 to 500 ms (default 30); the modems' echo cancellers have to deal with it |
-| `hits` | impulse hits a minute: short bursts of noise that cost a few bits |
-
-```
-[line]
-loss = 10
-noise = -45
-band = yes
-echo = 15
-echo_delay = 60
-hits = 6
-```
-
-The speaker and recordings hear the impaired line, as the modems do.
-Without error correction (`AT+ES=1`) a hit shows up as garbage on the
-screen; with V.42 the damaged frame is sent again.
-
-### Dialling out over TLS and SSH
-
-The gateway modem can carry a call's data to a host over TLS or SSH as
-well as plain telnet. The modem side is the same: your terminal program
-dials, two modems train, and CONNECT comes once the host has taken the
-connection.
-
-```ini
-[phonebook]
-1 = telnets:bbs.example.com        ; telnet inside TLS, port 992
-2 = tls:bbs.example.com:6023       ; raw bytes inside TLS
-3 = ssh:bbs.example.com            ; asks "login as:" over the line
-4 = ssh:guest@bbs.example.com:2222 ; asks the password, if the host wants one
-5 = ssh:joe:secret@shell.example.com
-```
-
-Or dial one straight: `ATDT ssh:bbs.example.com`.
-
-**TLS** checks the host's certificate against the system's trusted
-authorities (on Windows, the Windows store), and that it is for the name
-dialled. Many BBSes use a certificate they made themselves: give it to
-`[tls] ca_file` (a PEM file) to trust just that one, or set `verify = no` to
-take any certificate, which still encrypts the line but no longer proves
-who is at the other end. A refused certificate gives NO CARRIER, with the
-reason in the log.
-
-**SSH** logs in the way a terminal program does, over the line once the
-modems connect: `login as:` if the number gives no user (or `[ssh] user`
-sets one), then the password, or the host's own questions, with three tries.
-What you type at the password prompt is not echoed. The host gets a terminal
-of the port's `term` type (or `[ssh] term`), 80 by 24. A password written in
-the phonebook is sent as is and never shown in the log, but keep the file
-private.
-
-A host's key is remembered in `[ssh] known_hosts` (`ssh_known_hosts` in the
-working directory) the first time; with `new_hosts = refuse` only hosts
-already in the file are called. If a known host's key changes, the call is
-refused and the caller is told why: remove the host's line from the file if
-the change is expected. Logging in with a key file is not supported yet.
-
-```ini
-[tls]
-verify = yes
-ca_file = mybbs.pem
-
-[ssh]
-known_hosts = /var/lib/synthmodem2/ssh_known_hosts
-new_hosts = accept
-```
 
 ### Two instances: peer lines
 
@@ -619,108 +511,6 @@ probe SIP ports are ignored, and one address gets ten new calls a minute at
 most: keep `listen` off the open internet unless you mean it, and set
 `target` so callers reach only what you choose.
 
-## Configuration
-
-An INI file; [synthmodem2.ini](synthmodem2.ini) is a commented example.
-
-```ini
-[general]
-log = info
-
-[port console]          ; one section per modem port
-dte = stdio
-init = ATE1V1           ; AT commands sent at start-up
-
-[phonebook]
-5551234 = echo
-1 = telnet:bbs.example.com:23
-```
-
-### Settings on the command line
-
-Every setting can be given on the command line instead of in a file, as
-`--SECTION.KEY=VALUE`, with a dot for each word of the section's name:
-
-```
-synthmodem2 --port.vcom.dte=pty:/tmp/vmodem0 --port.vcom.init=ATE0 \
-            --sip.account.voip.server=sip.example.net --sip.account.voip.user=15551234567
-```
-
-(`--set SECTION.KEY=VALUE` is the same.) The common ones have short forms:
-
-| Option | Same as |
-|---|---|
-| `--port NAME[=DTE]` | `[port NAME]` with `dte = DTE` (default `stdio`) |
-| `-n`, `--number NUMBER=TARGET` | a phonebook line `NUMBER = TARGET` |
-| `--listen [HOST:]PORT=TARGET[,raw][,bypass][,callers=N]` | a `[listen]` section: callers to that address reach `TARGET` |
-| `--peer [HOST:]PORT[=TARGET]` | `[peer]` with `listen` and `target` |
-| `--sip [HOST:]PORT[=TARGET]` | `[sip]` with `listen` and `target` |
-| `--log LEVEL` | `[general] log` |
-| `--record DIR` | `[record] dir` |
-| `--dashboard [[HOST:]PORT]` | `[dashboard] listen` |
-
-A file and the command line work together: the command line adds to what
-the file says. A setting given in both with different values is an
-error, as is one given twice on the command line, so neither ever quietly
-wins. A misspelt section is an error too. Passwords are better kept in the
-file, since other users of the machine can see a command line.
-
-Port settings (`[port NAME]`, the call side):
-
-| Setting | |
-|---|---|
-| `dte` | `stdio`, `serial:DEVICE`, `pty:LINK` (Linux) or `tcp:[HOST:]PORT` (default `stdio`) |
-| `init` | AT commands sent at start-up |
-| `profile` | a file that keeps the two stored profiles and `AT&Y`: loaded at start, written on `AT&W` and `AT&Y` |
-| `baud` | serial ports: the locked serial rate (default 38400) |
-| `lines` | serial ports: `yes` to drive DCD and read DTR over a null-modem cable |
-| `listen` | `[HOST:]PORT`: network callers ring this port |
-| `listen_mode` | `telnet` (default) or `raw` |
-| `bypass` | `yes`: every call from this port is a data call with no modem audio, as in tcpser |
-| `speed` | the rate a data call reports in CONNECT (default 38400) |
-| `term` | the terminal type told to telnet hosts that ask (default `ANSI`) |
-| `rings` | rings before an unanswered caller is let go (default 10) |
-| `caller_number` | the number this port shows when it calls: digits, `+ * #` (spaces and dashes are dropped), or `P` to withhold it |
-| `caller_name` | the name it shows: up to 15 plain characters |
-
-The answer side and the network:
-
-| Section | Settings |
-|---|---|
-| `[service echo]` | `nodes`: echo calls at once (default 4) |
-| `[service gateway]` | `nodes`: telnet and TCP calls at once (default 8) |
-| `[hunt NAME]` | `ports`: the ports `hunt:NAME` rings, first free one first |
-| `[listen NAME]` | `address` (`[HOST:]PORT`), `target` (what callers dial), `mode` (`telnet` or `raw`), `callers` (at once, default 4), `bypass` |
-| `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
-| `[sip]` | `listen`, `public`, `rtp`, `target`, `calls`, `calls_per_source`, `jitter`; see [SIP](#sip-real-phone-numbers-and-atas) |
-| `[sip account NAME]` | `server`, `user`, `password`, `domain`, `proxy`, `register`, `expires` (default 600 s), `target` |
-| `[tls]` | `verify` (default `yes`), `ca_file`; see [TLS and SSH](#dialling-out-over-tls-and-ssh) |
-| `[ssh]` | `known_hosts` (default `ssh_known_hosts`), `new_hosts` (`accept` or `refuse`), `user`, `term` |
-| `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`); `loss`, `noise`, `band`, `echo`, `echo_delay`, `hits`: see [a worse line](#a-worse-line-noise-loss-echo-and-hits) |
-| `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
-| `[record]` | `dir`: record every audio call to WAV files here |
-| `[service ppp]` | `nodes` (PPP and SLIP calls at once, default 4), `address`, `gateway`, `dns`, `localhost`, `internet`, `login` (`none` or `pap`), `user`, `password`; see [dial-up networking](#dial-up-networking-ppp-and-slip) |
-| `[sound NAME]` | `playback`, `capture`, `target`, `dialtone`, `gain_in`, `gain_out`, `hangup`, `latency`; see [sound card](#a-sound-card-as-the-phone-line) |
-
-Phonebook targets:
-
-| Target | Answer side |
-|---|---|
-| `echo` | a modem from the echo pool that answers and echoes |
-| `telnet:host[:port]` | a telnet host through a gateway modem (port 23 by default) |
-| `tcp:host:port` | a raw TCP socket through a gateway modem |
-| `telnets:host[:port]` | a telnet host over TLS (port 992 by default) |
-| `tls:host:port` | a raw TCP socket over TLS |
-| `ssh:[user[:password]@]host[:port]` | an SSH login with a terminal (port 22 by default) |
-| `port:name` | another modem port on this server |
-| `hunt:name` | the first free port of a hunt group |
-| `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
-| `sip:NUMBER@ACCOUNT` | a SIP call through an account |
-| `sip:user@host[:port]` | a SIP call straight to a host, such as an ATA (port 5060 by default) |
-| `sound:name` | the real modem on a sound line |
-| `ppp` | dial-up networking: a PPP server for the calling computer |
-| `slip` | the same with SLIP |
-
 ### Dial-up networking: PPP and SLIP
 
 A computer can dial in and get on the network, as it did with an ISP:
@@ -803,12 +593,160 @@ V.90, as a real analogue line would. A line ends a call after `hangup`
 seconds of quiet once the modem was heard, so a modem that drops carrier
 without the far end noticing frees the line.
 
-Numbers in the phonebook may be written with punctuation (`555-1234`,
-`(555) 123-4567`); it is ignored when matching. A telnet host that refuses the
-connection gives `BUSY`, and one that cannot be found gives `NO CARRIER`; a
-pool or hunt group with no free answerer gives `BUSY`, and a port that rings
-out gives `NO ANSWER`. An entry numbered `*` takes every phone number that is
-not listed, with `%s` in its target standing for the number dialled.
+### Caller ID
+
+A port that is rung shows who is calling between the first and second ring,
+as a modem on a phone line does, once its software asks with `AT+VCID=1`
+(or `AT#CID=1`, as many modems spell it):
+
+```
+RING
+
+DATE = 1213
+TIME = 1945
+NMBR = 5551234
+NAME = ALICE
+
+RING
+```
+
+`AT+VCID=2` gives the same as the raw Bell 202 MDMF message in hex, for
+software that decodes it itself, and `AT+VCID=0` (the factory setting) turns
+it off. Like other settings it is kept by `AT&W`. A port that answers on the
+first ring (`ATS0=1`) answers before the caller ID comes, as on a real line.
+
+Where the number and name come from:
+
+| Caller | Number | Name |
+|---|---|---|
+| a port | its `caller_number` | its `caller_name` |
+| a SIP call | the user of `P-Asserted-Identity` or `From` | its display name |
+| another instance (peer line) | the calling port's, passed along | the calling port's |
+| a network caller | none (`NMBR = O`) | its IP address |
+
+A number of `P` is withheld (`NMBR = P`), as is a SIP call with
+`Privacy: id` or from `anonymous`. Calling out through SIP, a port's name
+(and its number, when no account is used) goes in `From`, so an ATA shows
+it to the phone or modem it rings; through an account the provider sets the
+number, and `caller_number = P` asks it to withhold it.
+
+### Listening
+
+A modem port plays its calls on the computer's speaker the way a real
+modem's speaker does: from the dial tone, through the ringing and the
+handshake, until the modems connect (`ATM1`, the factory setting). `ATM0`
+keeps it quiet, `ATM2` leaves it on for the whole call, and `ATM3` stays
+quiet while dialling. `ATL0` to `ATL3` set the loudness, under the
+`[speaker] volume`.
+
+A port dials a phone number as a phone line hears it: dial tone, then each
+digit in DTMF (tone length from `S11`, a comma pauses for `S8` seconds), and
+the call is placed when the last digit has gone. While the far end rings,
+the caller hears ring-back; a busy number plays the busy tone after `BUSY`.
+Host names and addresses (`ATDT bbs.example.com:23`) are not dialled with
+tones, and nor are bypass ports' data calls.
+
+```ini
+[speaker]
+device = default      ; part of a device's name (see --list-audio), or none
+calls = ports         ; each port by its ATM; all: every audio call at once
+volume = 60           ; 0 to 100
+latency = 100         ; ms of sound held ahead of the device
+
+[record]
+dir = calls           ; record every audio call: calls/call-20261213-061502-7.wav
+```
+
+The speaker works on Windows (WASAPI, DirectSound), Linux (PulseAudio,
+ALSA, JACK) and macOS, found when synthmodem2 starts; nothing extra is needed
+to build. On a machine with no sound card, such as a headless Raspberry Pi,
+set `device = none`. With `calls = all` you hear every audio call the server
+carries, which suits a server whose callers come from the network.
+Recordings are 8 kHz 16-bit stereo WAV: the caller's modem on the left, the
+answerer's on the right, from the first ring to the hang-up. Data calls have
+no audio and are not recorded. In virtual time (`--fast`) the speaker is off;
+recording still works.
+
+### A worse line: noise, loss, echo and hits
+
+Every audio call runs over a perfect line unless `[line]` says otherwise.
+Real lines were never perfect, and how a modem copes is half the story:
+whether it trains at 14400 or falls back, whether error correction saves
+the data. The impairments apply to both ways of every audio call, each way
+with its own noise:
+
+| Setting | |
+|---|---|
+| `loss` | the line's loss, 0 to 40 dB |
+| `noise` | white noise at this level, -90 to 0 dBm0 (`off` by default; -50 is a quiet line, -30 a bad one) |
+| `band` | `yes`: only 300 to 3400 Hz gets through, as on an analog phone line |
+| `echo` | the far end's echo, this many dB below the talker (6 to 60; `off` by default) |
+| `echo_delay` | how late the echo comes back, 20 to 500 ms (default 30); the modems' echo cancellers have to deal with it |
+| `hits` | impulse hits a minute: short bursts of noise that cost a few bits |
+
+```
+[line]
+loss = 10
+noise = -45
+band = yes
+echo = 15
+echo_delay = 60
+hits = 6
+```
+
+The speaker and recordings hear the impaired line, as the modems do.
+Without error correction (`AT+ES=1`) a hit shows up as garbage on the
+screen; with V.42 the damaged frame is sent again.
+
+### Dialling out over TLS and SSH
+
+The gateway modem can carry a call's data to a host over TLS or SSH as
+well as plain telnet. The modem side is the same: your terminal program
+dials, two modems train, and CONNECT comes once the host has taken the
+connection.
+
+```ini
+[phonebook]
+1 = telnets:bbs.example.com        ; telnet inside TLS, port 992
+2 = tls:bbs.example.com:6023       ; raw bytes inside TLS
+3 = ssh:bbs.example.com            ; asks "login as:" over the line
+4 = ssh:guest@bbs.example.com:2222 ; asks the password, if the host wants one
+5 = ssh:joe:secret@shell.example.com
+```
+
+Or dial one straight: `ATDT ssh:bbs.example.com`.
+
+**TLS** checks the host's certificate against the system's trusted
+authorities (on Windows, the Windows store), and that it is for the name
+dialled. Many BBSes use a certificate they made themselves: give it to
+`[tls] ca_file` (a PEM file) to trust just that one, or set `verify = no` to
+take any certificate, which still encrypts the line but no longer proves
+who is at the other end. A refused certificate gives NO CARRIER, with the
+reason in the log.
+
+**SSH** logs in the way a terminal program does, over the line once the
+modems connect: `login as:` if the number gives no user (or `[ssh] user`
+sets one), then the password, or the host's own questions, with three tries.
+What you type at the password prompt is not echoed. The host gets a terminal
+of the port's `term` type (or `[ssh] term`), 80 by 24. A password written in
+the phonebook is sent as is and never shown in the log, but keep the file
+private.
+
+A host's key is remembered in `[ssh] known_hosts` (`ssh_known_hosts` in the
+working directory) the first time; with `new_hosts = refuse` only hosts
+already in the file are called. If a known host's key changes, the call is
+refused and the caller is told why: remove the host's line from the file if
+the change is expected. Logging in with a key file is not supported yet.
+
+```ini
+[tls]
+verify = yes
+ca_file = mybbs.pem
+
+[ssh]
+known_hosts = /var/lib/synthmodem2/ssh_known_hosts
+new_hosts = accept
+```
 
 ### Operator dashboard
 
@@ -845,6 +783,295 @@ Programs can read the same data: `GET /api/status` returns it as JSON, and
 `POST /api/hangup?id=N` with the header `X-Synthmodem: 1` hangs call `N`
 up. The header is there so that another site's page cannot send the
 request from your browser.
+
+### How many calls a machine carries
+
+Every audio call runs one or two whole modems in software, so the number of
+calls at once is set by the CPU. `--bench` measures it on the machine at
+hand: it places CALLS calls (8 by default) to the echo service at once, with
+both modems held to MOD (`V32B` by default), waits until every call has
+connected, then sends data through them all for SECS seconds of line time (20)
+and times the CPU it took. No configuration file, network or sound card is
+used.
+
+```
+$ synthmodem2 --bench 8,V34,10
+all connected (CONNECT 33600) after 12.0 s of line, 3.30 s of CPU
+10 s of line took 0.72 s of CPU: 13.9x real time
+one core keeps up with about 110 such calls at once (220 modems)
+data: 250368 bytes sent, 245776 echoed back; 8 of 8 calls carried it
+```
+
+On one core of a small cloud machine (a release build), a call with both
+modems emulated costs very different amounts by modulation:
+
+| Modulation | Calls per core |
+|---|---|
+| V.22bis (2400) | about 330 |
+| V.34 (33600) | about 110 |
+| V.32bis (14400) | about 8 |
+
+V.32bis is by far the dearest, at about 14 times the CPU of a V.34 call. Training costs more than data: V.34's first 12 seconds take
+about four times the CPU of the same time carrying data, so many calls that
+connect at the same moment need headroom. A call to a real modem (a SIP line,
+a sound card, a serial port in bypass) runs one emulated modem, not two, so it
+should cost about half. All calls run on the one loop thread, so a machine with more
+cores carries no more calls yet.
+
+## Configuration
+
+An INI file; [synthmodem2.ini](synthmodem2.ini) is a commented example. A
+`;` or `#` at the start of a line, or after a blank, starts a comment.
+
+```ini
+[general]
+log = info
+
+[port console]          ; one section per modem port
+dte = stdio
+init = ATE1V1           ; AT commands sent at start-up
+
+[phonebook]
+5551234 = echo
+1 = telnet:bbs.example.com:23
+```
+
+Port settings (`[port NAME]`, the call side):
+
+| Setting | |
+|---|---|
+| `dte` | `stdio`, `serial:DEVICE`, `pty:LINK` (Linux) or `tcp:[HOST:]PORT` (default `stdio`) |
+| `init` | AT commands sent at start-up |
+| `profile` | a file that keeps the two stored profiles and `AT&Y`: loaded at start, written on `AT&W` and `AT&Y` |
+| `baud` | serial ports: the locked serial rate (default 38400) |
+| `lines` | serial ports: `yes` to drive DCD and read DTR over a null-modem cable |
+| `listen` | `[HOST:]PORT`: network callers ring this port |
+| `listen_mode` | `telnet` (default) or `raw` |
+| `bypass` | `yes`: every call from this port is a data call with no modem audio, as in tcpser |
+| `speed` | the rate a data call reports in CONNECT (default 38400) |
+| `term` | the terminal type told to telnet hosts that ask (default `ANSI`) |
+| `rings` | rings before an unanswered caller is let go (default 10) |
+| `caller_number` | the number this port shows when it calls: digits, `+ * #` (spaces and dashes are dropped), or `P` to withhold it |
+| `caller_name` | the name it shows: up to 15 plain characters |
+
+The answer side and the network:
+
+| Section | Settings |
+|---|---|
+| `[service echo]` | `nodes`: echo calls at once (default 4) |
+| `[service gateway]` | `nodes`: telnet and TCP calls at once (default 8) |
+| `[hunt NAME]` | `ports`: the ports `hunt:NAME` rings, first free one first |
+| `[listen NAME]` | `address` (`[HOST:]PORT`), `target` (what callers dial), `mode` (`telnet` or `raw`), `callers` (at once, default 4), `bypass` |
+| `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
+| `[sip]` | `listen`, `public`, `rtp`, `target`, `calls`, `calls_per_source`, `jitter`; see [SIP](#sip-real-phone-numbers-and-atas) |
+| `[sip account NAME]` | `server`, `user`, `password`, `domain`, `proxy`, `register`, `expires` (default 600 s), `target` |
+| `[tls]` | `verify` (default `yes`), `ca_file`; see [TLS and SSH](#dialling-out-over-tls-and-ssh) |
+| `[ssh]` | `known_hosts` (default `ssh_known_hosts`), `new_hosts` (`accept` or `refuse`), `user`, `term` |
+| `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`); `loss`, `noise`, `band`, `echo`, `echo_delay`, `hits`: see [a worse line](#a-worse-line-noise-loss-echo-and-hits) |
+| `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
+| `[record]` | `dir`: record every audio call to WAV files here |
+| `[service ppp]` | `nodes` (PPP and SLIP calls at once, default 4), `address`, `gateway`, `dns`, `localhost`, `internet`, `login` (`none` or `pap`), `user`, `password`; see [dial-up networking](#dial-up-networking-ppp-and-slip) |
+| `[sound NAME]` | `playback`, `capture`, `target`, `dialtone`, `gain_in`, `gain_out`, `hangup`, `latency`; see [sound card](#a-sound-card-as-the-phone-line) |
+
+Phonebook targets:
+
+| Target | Answer side |
+|---|---|
+| `echo` | a modem from the echo pool that answers and echoes |
+| `telnet:host[:port]` | a telnet host through a gateway modem (port 23 by default) |
+| `tcp:host:port` | a raw TCP socket through a gateway modem |
+| `telnets:host[:port]` | a telnet host over TLS (port 992 by default) |
+| `tls:host:port` | a raw TCP socket over TLS |
+| `ssh:[user[:password]@]host[:port]` | an SSH login with a terminal (port 22 by default) |
+| `port:name` | another modem port on this server |
+| `hunt:name` | the first free port of a hunt group |
+| `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
+| `sip:NUMBER@ACCOUNT` | a SIP call through an account |
+| `sip:user@host[:port]` | a SIP call straight to a host, such as an ATA (port 5060 by default) |
+| `sound:name` | the real modem on a sound line |
+| `ppp` | dial-up networking: a PPP server for the calling computer |
+| `slip` | the same with SLIP |
+
+Numbers in the phonebook may be written with punctuation (`555-1234`,
+`(555) 123-4567`); it is ignored when matching. A telnet host that refuses the
+connection gives `BUSY`, and one that cannot be found gives `NO CARRIER`; a
+pool or hunt group with no free answerer gives `BUSY`, and a port that rings
+out gives `NO ANSWER`. An entry numbered `*` takes every phone number that is
+not listed, with `%s` in its target standing for the number dialled.
+
+### Settings on the command line
+
+Every setting can be given on the command line instead of in a file, as
+`--SECTION.KEY=VALUE`, with a dot for each word of the section's name:
+
+```
+synthmodem2 --port.vcom.dte=pty:/tmp/vmodem0 --port.vcom.init=ATE0 \
+            --sip.account.voip.server=sip.example.net --sip.account.voip.user=15551234567
+```
+
+(`--set SECTION.KEY=VALUE` is the same.) The common ones have short forms:
+
+| Option | Same as |
+|---|---|
+| `--port NAME[=DTE]` | `[port NAME]` with `dte = DTE` (default `stdio`) |
+| `-n`, `--number NUMBER=TARGET` | a phonebook line `NUMBER = TARGET` |
+| `--listen [HOST:]PORT=TARGET[,raw][,bypass][,callers=N]` | a `[listen]` section: callers to that address reach `TARGET` |
+| `--peer [HOST:]PORT[=TARGET]` | `[peer]` with `listen` and `target` |
+| `--sip [HOST:]PORT[=TARGET]` | `[sip]` with `listen` and `target` |
+| `--log LEVEL` | `[general] log` |
+| `--record DIR` | `[record] dir` |
+| `--dashboard [[HOST:]PORT]` | `[dashboard] listen` |
+
+A file and the command line work together: the command line adds to what
+the file says. A setting given in both with different values is an
+error, as is one given twice on the command line, so neither ever quietly
+wins. A misspelt section is an error too. Passwords are better kept in the
+file, since other users of the machine can see a command line.
+
+## Extending synthmodem2
+
+There are three levels, from no code at all to a new kind of line.
+
+**No code.** Most new services are a program on a TCP port: point a
+phonebook number at it with `tcp:` or `telnet:`, and the gateway modem
+connects each call to it ([your own service](#your-own-service-without-code)).
+socat turns a program on stdin and stdout into such a port. A raw listener
+gives any program a calling modem, and the dashboard's JSON API lets a
+program watch and hang up calls. An FTP gateway, a door game or a test
+harness can be built this way in any language.
+
+**The modem library.** [libsynthmodem](libsynthmodem/README.md) is the
+modem itself, kept separate and usable on its own: C89, no dependencies,
+building for Linux, Windows and DOS. Its API takes 8 kHz audio blocks in and
+out, with a Hayes AT layer (`sm_hayes`) on top, so any program can be a
+modem: a softmodem driver, an emulator's serial port, or a test tool. Its
+README documents the API and the AT commands. synthmodem2 uses only that
+public API.
+
+**The server, in C.** Everything in a call is an *end* (`src/call.h`): a set
+of callbacks that send and hear audio blocks or bytes, ring, answer and end.
+The exchange (`src/exchange.c`) joins a calling end to an answering end,
+whatever each one is. Ends that already exist show the pattern:
+
+| To add | Start from |
+|---|---|
+| A service that answers with a modem and handles the bytes, like the telnet gateway or PPP | `src/bridge.c` (the gateway and echo), `src/ppp.c` |
+| A new phonebook target | `src/phonebook.c` (parse it), then a case in `sm2_exchange_dial` (`src/exchange.c`) |
+| A new way to reach the far end with audio, like SIP or peer lines | `src/peer.c` (simplest), `src/sip.c` |
+| A new kind of serial line for a port | `src/dte_dev.c` |
+| A new place to watch calls | taps in `src/call.h`; the speaker, recorder and line impairments are taps |
+
+An end never calls into another end. The exchange drives every call from
+one 20 ms clock, on one thread, so new code needs no locks. Each new part
+should get a unit test like those in `tests/` (`tests/harness.h` drives a
+modem port in virtual time) and an end-to-end scenario in `tests/e2e/e2e.py`.
+[CLAUDE.md](CLAUDE.md) holds the code's conventions and architecture notes.
+
+## Tests
+
+`ctest` runs the unit and whole-call tests in virtual time, which take
+seconds. With Python 3 present, it also runs end-to-end tests of the real
+program in real time, with every program around it played by
+[tests/e2e/e2e.py](tests/e2e/e2e.py) (`list` names them):
+
+- **pipe:** two instances joined by a peer line, with netcat at each end,
+  and the dashboard showing the call.
+- **terminal:** a terminal on a TCP serial line dials a telnet BBS, hangs up,
+  gets BUSY, and the call is recorded.
+- **sip_direct:** a terminal dials over SIP from one instance straight to
+  another's telnet gateway.
+- **sip_provider:** a SIP provider (a registrar and proxy with digest
+  authentication) carries two callers to a two-line BBS.
+- **bbs_network:** two network callers each reach their own BBS node.
+- **ppp:** a dial-up client brings PPP up, gets an address and pings.
+- **dosbox:** a real DOSBox-X dials a BBS from a batch file (skipped when it
+  isn't installed).
+- **config_clash:** the file and the command line add up, and a clash is
+  refused.
+
+They take a few minutes; `ctest -LE e2e` leaves them out.
+
+## Building
+
+You need CMake 3.13 or later and a C compiler: GCC or Clang on Linux, Visual
+Studio or MinGW-w64 on Windows.
+
+```
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+Cross-compiling for Windows, or for 32-bit ARM Linux (a Raspberry Pi), from
+Linux:
+
+```
+cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
+cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake
+```
+
+CI builds and tests 64-bit ARM on an ARM runner and 32-bit ARM under QEMU,
+and keeps the binaries as artifacts; they run on Raspberry Pi OS Bookworm
+and later.
+
+`-DSM2_AUDIO=OFF` builds without the sound device (and without
+third_party/miniaudio); recording still works.
+
+Dialling out over TLS needs OpenSSL (1.1.1 or later), and over SSH, libssh
+(0.9 or later). Both are found when you configure, and the build goes ahead
+without either; `synthmodem2 --version` says which it has. On Debian, Ubuntu
+and Raspberry Pi OS:
+
+```
+sudo apt install libssl-dev libssh-dev
+```
+
+On Windows, install them with [vcpkg](https://vcpkg.io)
+(`vcpkg install openssl libssh`) and configure with
+`-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
+`-DSM2_TLS=OFF` and `-DSM2_SSH=OFF` leave them out on purpose.
+
+## Status
+
+Built in steps, one pull request each:
+
+| Step | What | State |
+|---|---|---|
+| 1 | Foundation: CMake build for Windows and Linux, CI, main loop, config file, phonebook, console port, a local echo modem to call | done |
+| 2 | tcpser features over modem audio: serial ports, virtual COM ports, TCP for DOSBox, telnet and raw TCP through a gateway modem, network callers that ring, bypass | done |
+| 3 | Two sides joined by an exchange, many calls at once, service pools, hunt groups, listeners, stored profiles, a serial port as a real external modem (flow control, locked rate), ARM builds for a Raspberry Pi | done |
+| 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | done |
+| 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | done |
+| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | done |
+| 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | done |
+| 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | done |
+| 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | done |
+| 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | done |
+| 11 | Dialling out over TLS and SSH: the gateway modem's data to a telnet BBS over TLS, or an SSH login with a terminal | done |
+| 12 | A load benchmark: how many calls at once one CPU core carries, for each modulation | done |
+| 13 | An operator dashboard: a web page with the calls in progress, ports and lines, service pools, listeners, hunt groups and SIP and peer lines, and a button to hang a call up | done |
+| 14 | Every setting on the command line as well as in the file; end-to-end tests of the real program, SIP, PPP and DOSBox-X included; a recipe in this README for each use | done |
+
+DOS builds of the server are not planned for now; the library itself still
+builds for DOS (see its README).
+
+### Checked only in software so far
+
+CI and the tests run every call in software, one emulated modem against
+another. These still want a run on real equipment:
+
+| Area | What to try |
+|---|---|
+| Speaker | `ATM1` on a port, and `--list-audio` picking an output device |
+| Windows serial | a real COM port, and a com0com pair for a terminal program |
+| DOSBox | DOSBox (the e2e test uses DOSBox-X), and either one on Windows; DOSBox-X's `directserial` on a real serial port |
+| Serial external modem | a Raspberry Pi with a USB serial adapter serving a retro or modern PC |
+| Peer line | two machines on a network calling each other |
+| SIP | an ATA with a real modem plugged in; inbound calls from a provider; outbound V.34 and V.90 over a provider |
+| Caller ID | an ATA, or a real modem behind one, showing the caller's number and name |
+| Sound card | a real modem wired to the card, dialling and answering |
+| Dial-up networking | a real PC dialling in with PPP and with SLIP |
+| TLS and SSH | real BBSes over TLS and SSH; on Windows, TLS checked against the system certificate store |
 
 ## Repository layout
 

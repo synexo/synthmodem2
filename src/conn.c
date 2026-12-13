@@ -130,6 +130,15 @@ static void put3(sm2_conn *c, int a, int b, int o)
 static void step_handshake(sm2_conn *c);
 static void drain(sm2_conn *c);
 
+/* Hold virtual time while a secure session waits on its host (a login), so
+ * the call does not time out on a machine that answers in real time.  Not
+ * while paused: then it waits on us, and only moving time unpauses it. */
+static void sec_hold(sm2_conn *c)
+{
+    int b = c->sec && c->open && !c->paused && !c->dead && c->sec->ops->busy(c->sec);
+    if (b != c->sec_held) { sm2_loop_hold(c->loop, b ? 1 : -1); c->sec_held = b; }
+}
+
 
 int sm2_conn_room(const sm2_conn *c) { return (OUTCAP - c->ol) / 2; }
 
@@ -301,10 +310,7 @@ static void drain(sm2_conn *c)
     }
     if (!c->dead) {
         flush(c);                                      /* negotiation replies */
-        if (c->sec) {
-            int b = c->open && c->sec->ops->busy(c->sec);
-            if (b != c->sec_held) { sm2_loop_hold(c->loop, b ? 1 : -1); c->sec_held = b; }
-        }
+        sec_hold(c);
     }
     leave(c);
 }
@@ -338,6 +344,7 @@ void sm2_conn_pause(sm2_conn *c, int paused)
     if (c->paused == paused) return;
     c->paused = paused;
     if (!c->open) return;
+    sec_hold(c);
     if (paused) {
         /* keep a pending write watch, drop the read side */
         sm2_loop_watch(c->loop, c->s, NULL, NULL);
@@ -426,7 +433,10 @@ static void step_handshake(sm2_conn *c)
     c->open = 1;
     if (c->paused) sm2_loop_watch(c->loop, c->s, NULL, NULL);
     if (c->sink.connected) c->sink.connected(c->sink.ctx);
-    if (!c->dead) drain(c);
+    /* a paused caller is not ready for what the host said first (a login
+     * prompt, or why it failed); it stays queued until the unpause */
+    if (!c->dead && !c->paused) drain(c);
+    else if (!c->dead) sec_hold(c);
     leave(c);
 }
 

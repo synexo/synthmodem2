@@ -25,6 +25,7 @@
 #include "sound.h"
 #include "record.h"
 #include "speaker.h"
+#include "secure.h"
 #include "version.h"
 
 #define MAX_PORTS 16
@@ -83,7 +84,8 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--check")) check = 1;
         else if (!strcmp(a, "--list-audio")) list_audio = 1;
         else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
-            printf("synthmodem2 %s (libsynthmodem %s)\n", SM2_VERSION, sm_version());
+            printf("synthmodem2 %s (%s)\n", SM2_VERSION, sm_version());
+            printf("dialling out: %s\n", sm2_sec_features());
             return 0;
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
         else { fprintf(stderr, "synthmodem2: unknown option %s\n\n", a); usage(stderr); return 2; }
@@ -134,6 +136,11 @@ int main(int argc, char **argv)
             printf("peer lines on %s ring %s\n", sm2_cfg_get(cfg, "peer", "listen", ""),
                    sm2_cfg_get(cfg, "peer", "target", "")[0] ? sm2_cfg_get(cfg, "peer", "target", "") : "the number dialled");
         if (sm2_cfg_get(cfg, "record", "dir", "")[0]) printf("recording calls to %s\n", sm2_cfg_get(cfg, "record", "dir", ""));
+        {
+            sm2_sec_cfg sc;
+            if (sm2_sec_cfg_read(cfg, &sc, err, sizeof err)) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+            printf("dialling out: %s\n", sm2_sec_features());
+        }
         {
             sm2_impair_cfg ic;
             char line[200];

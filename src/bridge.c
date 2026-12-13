@@ -28,7 +28,7 @@ typedef struct {
     int joined;
     int conn_gone, drain;
     sm2_ppp *ppp;
-    int polls, tail;
+    int polls, tail, ppp_started;
     char cid_name[24];       /* caller: its network address, shown as the caller's name */
 } bridge;
 
@@ -175,6 +175,7 @@ static void b_rx(sm2_end *e, const float *in, int n)
     }
     sm2_far_audio_rx(&b->fm, in, n);
     if (b->ppp) sm2_ppp_poll(b->ppp);
+    if (b->conn && !b->conn_gone) sm2_conn_poll(b->conn);
     if (b->paused && b->conn && !b->conn_gone && sm2_far_room(&b->fm) > SM2_FAR_QCAP / 2) {
         b->paused = 0;
         sm2_conn_pause(b->conn, 0);
@@ -207,13 +208,15 @@ static int b_room(sm2_end *e)
 static void b_poll(sm2_end *e)
 {
     bridge *b = (bridge *)e;
+    /* the caller hears CONNECT at the end of the block the call came up in;
+     * start talking the block after (what came sooner would be lost) */
+    if (b->polls < 2) b->polls++;
     if (b->ppp) {
-        /* the caller hears CONNECT at the end of the block the call came up
-         * in; start talking the block after */
-        if (++b->polls == 2) sm2_ppp_start(b->ppp);
+        if (b->polls == 2 && !b->ppp_started) { b->ppp_started = 1; sm2_ppp_start(b->ppp); }
         sm2_ppp_poll(b->ppp);
     }
-    if (b->paused && b->conn && e->call && sm2_call_room(e->call, e) > 8192) {
+    if (b->conn && !b->conn_gone) sm2_conn_poll(b->conn);
+    if (b->paused && b->conn && e->call && b->polls >= 2 && sm2_call_room(e->call, e) > 8192) {
         b->paused = 0;
         sm2_conn_pause(b->conn, 0);
     }
@@ -308,7 +311,8 @@ sm2_end *sm2_bridge_ppp(sm2_loop *loop, int slip, const sm2_ppp_cfg *cfg, int *c
 }
 
 sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int telnet,
-                            const char *term, int *count, char *err, int errlen)
+                            const sm2_conn_secure *sec, const char *term, int *count,
+                            char *err, int errlen)
 {
     char tag[96];
     bridge *b;
@@ -316,8 +320,8 @@ sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int teln
     snprintf(tag, sizeof tag, "gateway %s:%d", host, port);
     b = alloc(B_GATEWAY, tag, count);
     memset(&cs, 0, sizeof cs);
-    b->conn = sm2_conn_connect(loop, host, port, telnet ? SM2_CONN_TELNET_CLIENT : SM2_CONN_RAW,
-                               &cs, err, errlen);
+    b->conn = sm2_conn_connect_secure(loop, host, port, telnet ? SM2_CONN_TELNET_CLIENT : SM2_CONN_RAW,
+                                      sec, &cs, err, errlen);
     if (!b->conn) { bridge_free(b); return NULL; }
     if (term) sm2_conn_set_term(b->conn, term);
     set_sink(b);

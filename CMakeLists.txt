@@ -71,6 +71,8 @@ add_library(sm2core STATIC
   src/sipmsg.c
   src/sound.c
   src/speaker.c
+  src/ssh.c
+  src/tls.c
   src/tones.c)
 target_include_directories(sm2core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sm2core PUBLIC synthmodem)
@@ -120,6 +122,45 @@ else()
 endif()
 target_link_libraries(sm2core PUBLIC sm2audio)
 
+# ---- dialling out over TLS (OpenSSL) and SSH (libssh): each optional ------
+# Without them the server still builds, and refuses telnets:, tls: and ssh:
+# targets with a line that says why.
+option(SM2_TLS "Dial out over TLS, with OpenSSL if it is found" ON)
+option(SM2_SSH "Dial out over SSH, with libssh if it is found" ON)
+if(SM2_TLS)
+  find_package(OpenSSL 1.1.1 QUIET)
+  if(OPENSSL_FOUND)
+    target_link_libraries(sm2core PUBLIC OpenSSL::SSL OpenSSL::Crypto)
+    target_compile_definitions(sm2core PUBLIC SM2_HAVE_OPENSSL)
+    if(WIN32)
+      target_link_libraries(sm2core PUBLIC crypt32)
+    endif()
+    message(STATUS "TLS: OpenSSL ${OPENSSL_VERSION}")
+  else()
+    message(STATUS "TLS: OpenSSL not found; telnets: and tls: targets will be refused")
+  endif()
+endif()
+if(SM2_SSH)
+  find_package(libssh CONFIG QUIET)
+  if(libssh_FOUND AND TARGET ssh)
+    target_link_libraries(sm2core PUBLIC ssh)
+    target_compile_definitions(sm2core PUBLIC SM2_HAVE_LIBSSH)
+    message(STATUS "SSH: libssh ${libssh_VERSION}")
+  else()
+    find_package(PkgConfig QUIET)
+    if(PKG_CONFIG_FOUND)
+      pkg_check_modules(LIBSSH QUIET IMPORTED_TARGET libssh>=0.9)
+    endif()
+    if(LIBSSH_FOUND)
+      target_link_libraries(sm2core PUBLIC PkgConfig::LIBSSH)
+      target_compile_definitions(sm2core PUBLIC SM2_HAVE_LIBSSH)
+      message(STATUS "SSH: libssh ${LIBSSH_VERSION}")
+    else()
+      message(STATUS "SSH: libssh not found; ssh: targets will be refused")
+    endif()
+  endif()
+endif()
+
 add_executable(synthmodem2 src/main.c)
 target_link_libraries(synthmodem2 PRIVATE sm2core)
 set_target_properties(synthmodem2 PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
@@ -128,7 +169,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair)
+  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair secure)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)

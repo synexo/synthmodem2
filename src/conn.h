@@ -13,6 +13,7 @@
 #define SM2_CONN_H
 
 #include "loop.h"
+#include "secure.h"
 
 typedef struct sm2_conn sm2_conn;
 
@@ -30,6 +31,21 @@ typedef struct {
  * connected or failed later. */
 sm2_conn   *sm2_conn_connect(sm2_loop *l, const char *host, int port, int mode,
                              const sm2_conn_sink *sink, char *err, int errlen);
+/* The same over TLS or SSH (secure.h).  The sink hears connected once the
+ * secure handshake is done; an SSH login then happens over the line. */
+enum { SM2_SEC_NONE = 0, SM2_SEC_TLS, SM2_SEC_SSH };
+typedef struct {
+    int kind;
+    const sm2_sec_cfg *cfg;            /* NULL: the defaults */
+    const char *user, *password;       /* SSH; NULL or "" to ask the caller */
+    const char *term;                  /* SSH terminal type */
+} sm2_conn_secure;
+sm2_conn   *sm2_conn_connect_secure(sm2_loop *l, const char *host, int port, int mode,
+                                    const sm2_conn_secure *sec, const sm2_conn_sink *sink,
+                                    char *err, int errlen);
+/* Call now and then (each block): a secure session can have bytes ready
+ * that the socket no longer shows. */
+void        sm2_conn_poll(sm2_conn *c);
 /* An accepted socket.  In telnet server mode this offers echo and SGA. */
 sm2_conn   *sm2_conn_adopt(sm2_loop *l, sm2_sock s, int mode, const char *peer,
                            const sm2_conn_sink *sink);

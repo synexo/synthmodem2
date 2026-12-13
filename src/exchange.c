@@ -15,6 +15,7 @@
 #include "log.h"
 #include "net.h"
 #include "peer.h"
+#include "secure.h"
 #include "sip.h"
 #include "synthmdm.h"
 #include "tones.h"
@@ -72,6 +73,7 @@ struct sm2_exchange {
     int ppp_nodes, ppp_busy;
     sm2_ppp_cfg ppp;
     sm2_impair_cfg line;     /* [line]: a worse line for every audio call */
+    sm2_sec_cfg sec;         /* [tls] and [ssh] for the gateway */
     int impair;
     sm2_peer_server *peer;   /* [peer]: calls from other instances */
     sm2_sip *sip;            /* SIP lines: made at the start when configured, else at the first SIP call */
@@ -383,11 +385,23 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
         sm2_bridge_joined(c->answerer);
         break;
     case SM2_T_TELNET:
-    case SM2_T_TCP: {
+    case SM2_T_TCP:
+    case SM2_T_TELNETS:
+    case SM2_T_TLS:
+    case SM2_T_SSH: {
         sm2_end *e;
+        sm2_conn_secure sec;
+        memset(&sec, 0, sizeof sec);
+        sec.kind = t.kind == SM2_T_SSH ? SM2_SEC_SSH
+                 : t.kind == SM2_T_TELNETS || t.kind == SM2_T_TLS ? SM2_SEC_TLS : SM2_SEC_NONE;
+        sec.cfg = &x->sec;
+        sec.user = t.user;
+        sec.password = t.password;
+        sec.term = caller->term;
         if (x->gw_busy >= x->gw_nodes) { sm2_call_refuse(c, SM2_END_BUSY); break; }
-        e = sm2_bridge_gateway(x->loop, t.host, t.port, t.kind == SM2_T_TELNET, caller->term,
-                               &x->gw_busy, why, sizeof why);
+        e = sm2_bridge_gateway(x->loop, t.host, t.port, t.kind == SM2_T_TELNET || t.kind == SM2_T_TELNETS,
+                               &sec, caller->term, &x->gw_busy, why, sizeof why);
+        memset(t.password, 0, sizeof t.password);
         if (!e) { LOGI(c->tag, "%s", why); sm2_call_refuse(c, SM2_END_FAILED); break; }
         join(c, e);
         sm2_bridge_joined(e);
@@ -654,6 +668,7 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
     x->tones = 1;
     if (sm2_ppp_read_cfg(cfg, &x->ppp, &x->ppp_nodes, err, errlen)) goto fail;
     if (sm2_impair_read_cfg(cfg, &x->line, err, errlen)) goto fail;
+    if (sm2_sec_cfg_read(cfg, &x->sec, err, errlen)) goto fail;
     x->impair = sm2_impair_active(&x->line);
     if (x->impair) {
         char d[200];

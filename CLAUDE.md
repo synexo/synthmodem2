@@ -105,6 +105,12 @@ matters as much as the call.
   the first tap on every audio call, added by the exchange before any hook,
   so the speaker and recordings hear what the modems hear. Its echo takes
   one way's talker into the other way; both ways run in turn each block.
+- **TLS and SSH out** (`secure.h`, `tls.c` on OpenSSL, `ssh.c` on libssh)
+  sit under an `sm2_conn` once TCP connects; the rest of the server sees an
+  ordinary connection. Both libraries are optional and found at configure
+  time (`SM2_HAVE_OPENSSL`, `SM2_HAVE_LIBSSH`): code must build and refuse
+  the call cleanly without them. An SSH login is driven over the line after
+  CONNECT; passwords are never logged and are wiped once used.
 - **Third-party code** is kept unmodified under `third_party/` and compiled
   with warnings off in its own target.
 - **Caller ID** travels with the call: an end sets `cid_number` and

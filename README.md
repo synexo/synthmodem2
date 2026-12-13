@@ -68,11 +68,12 @@ Built in steps, one pull request each:
 | 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | done |
 | 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | done |
 | 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | done |
-| 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | this step |
+| 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | done |
+| 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | this step |
 
-Close behind, each with its place in the design already: SSH and TLS out, line noise and other impairments, and a load benchmark of calls
-per CPU. DOS builds of the server are not planned for now; the library
-itself still builds for DOS (see its README).
+Close behind, each with its place in the design already: SSH and TLS out,
+and a load benchmark of calls per CPU. DOS builds of the server are not
+planned for now; the library itself still builds for DOS (see its README).
 
 ## Building
 
@@ -306,6 +307,37 @@ A number of `P` is withheld (`NMBR = P`), as is a SIP call with
 it to the phone or modem it rings; through an account the provider sets the
 number, and `caller_number = P` asks it to withhold it.
 
+### A worse line: noise, loss, echo and hits
+
+Every audio call runs over a perfect line unless `[line]` says otherwise.
+Real lines were never perfect, and how a modem copes is half the story:
+whether it trains at 14400 or falls back, whether error correction saves
+the data. The impairments apply to both ways of every audio call, each way
+with its own noise:
+
+| Setting | |
+|---|---|
+| `loss` | the line's loss, 0 to 40 dB |
+| `noise` | white noise at this level, -90 to 0 dBm0 (`off` by default; -50 is a quiet line, -30 a bad one) |
+| `band` | `yes`: only 300 to 3400 Hz gets through, as on an analog phone line |
+| `echo` | the far end's echo, this many dB below the talker (6 to 60; `off` by default) |
+| `echo_delay` | how late the echo comes back, 20 to 500 ms (default 30); the modems' echo cancellers have to deal with it |
+| `hits` | impulse hits a minute: short bursts of noise that cost a few bits |
+
+```
+[line]
+loss = 10
+noise = -45
+band = yes
+echo = 15
+echo_delay = 60
+hits = 6
+```
+
+The speaker and recordings hear the impaired line, as the modems do.
+Without error correction (`AT+ES=1`) a hit shows up as garbage on the
+screen; with V.42 the damaged frame is sent again.
+
 ### Two instances: peer lines
 
 Two synthmodem2 servers, on one machine or on two across a network, can
@@ -442,7 +474,7 @@ The answer side and the network:
 | `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
 | `[sip]` | `listen`, `public`, `rtp`, `target`, `calls`, `calls_per_source`, `jitter`; see [SIP](#sip-real-phone-numbers-and-atas) |
 | `[sip account NAME]` | `server`, `user`, `password`, `domain`, `proxy`, `register`, `expires` (default 600 s), `target` |
-| `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`) |
+| `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`); `loss`, `noise`, `band`, `echo`, `echo_delay`, `hits`: see [a worse line](#a-worse-line-noise-loss-echo-and-hits) |
 | `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
 | `[record]` | `dir`: record every audio call to WAV files here |
 | `[service ppp]` | `nodes` (PPP and SLIP calls at once, default 4), `address`, `gateway`, `dns`, `localhost`, `internet`, `login` (`none` or `pap`), `user`, `password`; see [dial-up networking](#dial-up-networking-ppp-and-slip) |
@@ -571,6 +603,7 @@ src/                 the server
   sipmsg.c, md5.c    SIP messages, SDP and digest authentication
   jbuf.c             the playout buffer that follows the far end's clock, and the interpolator
   sound.c            a sound card as a phone line, with dtmf.c and resamp.c
+  impair.c           a worse line: loss, noise, band, echo and hits
   g711.c             mu-law and A-law
   port.c             a modem port: a Hayes modem and its DTE, as an end on the exchange
   far.c              the emulated modem inside a bridge

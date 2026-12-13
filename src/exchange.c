@@ -11,6 +11,7 @@
 #include "bridge.h"
 #include "conn.h"
 #include "exchange.h"
+#include "impair.h"
 #include "log.h"
 #include "net.h"
 #include "peer.h"
@@ -70,6 +71,8 @@ struct sm2_exchange {
     int gw_nodes, gw_busy;
     int ppp_nodes, ppp_busy;
     sm2_ppp_cfg ppp;
+    sm2_impair_cfg line;     /* [line]: a worse line for every audio call */
+    int impair;
     sm2_peer_server *peer;   /* [peer]: calls from other instances */
     sm2_sip *sip;            /* SIP lines: made at the start when configured, else at the first SIP call */
     int peer_out;            /* peer calls out, for the log */
@@ -321,6 +324,13 @@ static int check(sm2_exchange *x, const char *number, sm2_target *t, char *err, 
     return 0;
 }
 
+static void line_audio(void *ctx, sm2_call *c, sm2_dir dir, float *buf, int n)
+{
+    (void)c;
+    sm2_impair_run((sm2_impair *)ctx, dir == SM2_TO_ANSWERER ? 0 : 1, buf, n);
+}
+static void line_free(void *ctx) { sm2_impair_free((sm2_impair *)ctx); }
+
 int sm2_exchange_check(sm2_exchange *x, const char *number, char *err, int errlen)
 {
     sm2_target t;
@@ -354,6 +364,14 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
     c->next = x->calls;
     x->calls = c;
     x->ncalls++;
+    if (x->impair && !c->data) {   /* first, so the speaker and recordings hear the line as the modems do */
+        sm2_tap t;
+        t.audio = line_audio;
+        t.event = NULL;
+        t.free = line_free;
+        t.ctx = sm2_impair_new(&x->line, (unsigned long)c->id);
+        sm2_call_add_tap(c, &t);
+    }
     for (i = 0; i < x->nhooks; i++) x->hooks[i].fn(x->hooks[i].ctx, c);
     sm2_target_format(&t, desc, sizeof desc);
     LOGI(c->tag, "%s dials %s -> %s", caller->name, number, desc);
@@ -635,6 +653,13 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
     x->gw_nodes = 8;
     x->tones = 1;
     if (sm2_ppp_read_cfg(cfg, &x->ppp, &x->ppp_nodes, err, errlen)) goto fail;
+    if (sm2_impair_read_cfg(cfg, &x->line, err, errlen)) goto fail;
+    x->impair = sm2_impair_active(&x->line);
+    if (x->impair) {
+        char d[200];
+        sm2_impair_describe(&x->line, d, sizeof d);
+        LOGI("exchange", "every audio call's line: %s", d);
+    }
     if (cfg) {
         if (yesno(sm2_cfg_get(cfg, "line", "tones", "yes"), &x->tones)) {
             snprintf(err, (size_t)errlen, "[line] tones: use yes or no");

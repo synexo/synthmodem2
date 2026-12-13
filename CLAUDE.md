@@ -101,6 +101,10 @@ matters as much as the call.
   different `now`s. A port's speaker gate is read every block, so `ATM`,
   `ATL` and carrier take effect at once. Call-progress tones live in
   `tones.c` and are switched off by `[line] tones = no`.
+- **A worse line** (`impair.c`, `[line]` loss, noise, band, echo, hits) is
+  the first tap on every audio call, added by the exchange before any hook,
+  so the speaker and recordings hear what the modems hear. Its echo takes
+  one way's talker into the other way; both ways run in turn each block.
 - **Third-party code** is kept unmodified under `third_party/` and compiled
   with warnings off in its own target.
 - **Caller ID** travels with the call: an end sets `cid_number` and

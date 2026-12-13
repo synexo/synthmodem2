@@ -19,6 +19,8 @@
 #include "loop.h"
 #include "phonebook.h"
 #include "port.h"
+#include "net.h"
+#include "ppp.h"
 #include "sound.h"
 #include "record.h"
 #include "speaker.h"
@@ -131,6 +133,20 @@ int main(int argc, char **argv)
             printf("peer lines on %s ring %s\n", sm2_cfg_get(cfg, "peer", "listen", ""),
                    sm2_cfg_get(cfg, "peer", "target", "")[0] ? sm2_cfg_get(cfg, "peer", "target", "") : "the number dialled");
         if (sm2_cfg_get(cfg, "record", "dir", "")[0]) printf("recording calls to %s\n", sm2_cfg_get(cfg, "record", "dir", ""));
+        {
+            sm2_ppp_cfg pc;
+            int nodes;
+            char a[32], g[32], d[32];
+            if (sm2_ppp_read_cfg(cfg, &pc, &nodes, err, sizeof err)) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+            sm2_ip_text(pc.net.client, a, sizeof a);
+            sm2_ip_text(pc.net.gateway, g, sizeof g);
+            sm2_ip_text(pc.net.dns, d, sizeof d);
+            for (i = 0; i < sm2_cfg_nsections(cfg); i++)
+                if (!strcmp(sm2_cfg_section(cfg, i), "service ppp"))
+                    printf("dial-up networking: %d at once, callers are %s, gateway %s%s, DNS %s%s%s\n", nodes, a, g,
+                           pc.net.localhost ? " (this machine)" : "", d, pc.net.internet ? ", internet" : ", no internet",
+                           pc.pap ? ", PAP login" : "");
+        }
     } else {
         g_loop = sm2_loop_new(fast);
         x = sm2_exchange_new(g_loop, pb, cfg, err, sizeof err);

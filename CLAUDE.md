@@ -14,7 +14,8 @@ phone call, joined by an **exchange** (`exchange.c`):
   a DTE: console, serial, pty, TCP) and network callers (a bridge with a
   calling modem).
 - **Answer side**: what a number reaches. Services as pools of answering
-  modems (echo, the telnet gateway), modem ports by name, hunt groups.
+  modems (echo, the telnet gateway, dial-up networking), modem ports by
+  name, hunt groups.
 - The exchange makes one `sm2_call` per dial, joining a caller `sm2_end` to
   an answerer `sm2_end` (`call.h`), and steps every call from one 20 ms
   ticker. **Many calls at once is the architecture**, not a feature: nothing
@@ -83,6 +84,17 @@ matters as much as the call.
   `sm2_interp` at that rate. The fake card in `tests/test_sound.c` runs
   its own modem on its own clock. An end with `analog` set makes bridges
   leave V.90 out.
+- **Dial-up networking** (`ppp.c`, `nat.c`) is a bridge kind: its bytes go
+  to a PPP or SLIP server instead of a connection. The network behind it is
+  user mode (slirp style: no root, no tun) and each call has its own.
+  `nat.c` is a small server-side TCP (in-order only, immediate ACKs, an
+  RFC 6298 timer) whose far ends are `sm2_conn`s, plus UDP sockets, a DNS
+  answerer and ping for the gateway. DNS names are looked up on a thread
+  (`lookup.c`, a socketpair back to the loop), the one place the server uses
+  a second thread; the loop itself stays single-threaded. PPP sends packets only while the line
+  has less than `BUDGET` bytes waiting, so TCP's round trip stays short on
+  a slow modem. The scripted client in `tests/test_ppp.c` sends on the next
+  tick, never from inside the server's write: neither side is re-entrant.
 - **Listening.** Taps and local sounds are mixed by the exchange's block
   number (`sm2_exchange_block`), not by `now`: the loop runs one ticker's
   catch-up in full before the next, so blocks of one moment can see
@@ -113,6 +125,7 @@ profiles, `tests/test_peer.c` two exchanges on one loop joined by a real peer li
 `tests/test_sip.c` the same over SIP plus a hand-written caller and registrar,
 `tests/test_jbuf.c` the playout buffer against drifting clocks and jitter,
 `tests/test_sound.c` a sound line with a fake card 300 ppm fast and a modem on it,
+`tests/test_ppp.c` a scripted PPP and SLIP client with a server on 127.0.0.1,
 and `tests/test_listen.c` the speaker (a captured mixer, checked
 with Goertzel filters), tones and WAV recording. New lines
 and DTE sides should get a test like them. A TCP connect takes a loop hold

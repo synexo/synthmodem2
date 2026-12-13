@@ -12,8 +12,9 @@
 #include "log.h"
 
 #define DRAIN_BLOCKS 500     /* after the far side closes, up to 10 s to send what it said last */
+#define TAIL_BLOCKS  25      /* then 0.5 s for it to reach the other modem */
 
-enum { B_ECHO, B_GATEWAY, B_CALLER };
+enum { B_ECHO, B_GATEWAY, B_CALLER, B_PPP };
 
 typedef struct {
     sm2_end end;
@@ -26,12 +27,15 @@ typedef struct {
     int connected, refused, unreachable;  /* gateway: how the connect went, before it joined */
     int joined;
     int conn_gone, drain;
+    sm2_ppp *ppp;
+    int polls, tail;
 } bridge;
 
 static void bridge_free(bridge *b)
 {
     if (b->conn) sm2_conn_close_after_flush(b->conn);
     if (b->far_on) sm2_far_done(&b->fm);
+    sm2_ppp_free(b->ppp);
     if (b->count) (*b->count)--;
     free(b);
 }
@@ -49,6 +53,7 @@ static void far_data(void *ctx, const unsigned char *d, int n)
 {
     bridge *b = (bridge *)ctx;
     if (b->kind == B_ECHO) { sm2_far_write(&b->fm, d, n); return; }
+    if (b->kind == B_PPP) { sm2_ppp_input(b->ppp, d, n); return; }
     if (!b->conn || b->conn_gone) return;
     if (sm2_conn_write(b->conn, d, n) < n && !b->warned) {
         LOGW(b->tag, "network is not keeping up; data lost");
@@ -64,12 +69,19 @@ static void far_lost(void *ctx, const char *why)
     b->drain = DRAIN_BLOCKS;
 }
 
+static void far_connected(void *ctx, long bps)
+{
+    bridge *b = (bridge *)ctx;
+    (void)bps;
+    if (b->ppp) sm2_ppp_start(b->ppp);
+}
+
 static void start_far(bridge *b, sm_role role)
 {
     sm2_far_sink fs;
     sm2_call *c = b->end.call;
     sm2_end *other = !c ? NULL : sm2_call_caller(c) == &b->end ? sm2_call_answerer(c) : sm2_call_caller(c);
-    fs.connected = NULL;
+    fs.connected = b->kind == B_PPP ? far_connected : NULL;
     fs.data = far_data;
     fs.lost = far_lost;
     fs.ctx = b;
@@ -161,18 +173,24 @@ static void b_rx(sm2_end *e, const float *in, int n)
         return;
     }
     sm2_far_audio_rx(&b->fm, in, n);
+    if (b->ppp) sm2_ppp_poll(b->ppp);
     if (b->paused && b->conn && !b->conn_gone && sm2_far_room(&b->fm) > SM2_FAR_QCAP / 2) {
         b->paused = 0;
         sm2_conn_pause(b->conn, 0);
     }
-    /* the far side is gone: let the modem finish sending, then hang up */
-    if (b->conn_gone && (sm2_far_drained(&b->fm) || ++b->drain > DRAIN_BLOCKS)) leave(b);
+    /* the far side is gone: let the modem finish sending, and the other
+     * modem hear the last of it (half a second), then hang up */
+    if (b->conn_gone) {
+        if (!b->tail && (sm2_far_drained(&b->fm) || ++b->drain > DRAIN_BLOCKS)) b->tail = 1;
+        if (b->tail && ++b->tail > TAIL_BLOCKS) leave(b);
+    }
 }
 
 static int b_data(sm2_end *e, const unsigned char *d, int n)
 {
     bridge *b = (bridge *)e;
     if (b->kind == B_ECHO) return e->call ? sm2_call_send(e->call, e, d, n) : n;
+    if (b->kind == B_PPP) { sm2_ppp_input(b->ppp, d, n); return n; }
     if (!b->conn || b->conn_gone) return n;
     return sm2_conn_write(b->conn, d, n);
 }
@@ -181,12 +199,19 @@ static int b_room(sm2_end *e)
 {
     bridge *b = (bridge *)e;
     if (b->kind == B_ECHO) return e->call ? sm2_call_room(e->call, e) : 1 << 20;
+    if (b->kind == B_PPP) return 1 << 20;
     return b->conn && !b->conn_gone ? sm2_conn_room(b->conn) : 1 << 20;
 }
 
 static void b_poll(sm2_end *e)
 {
     bridge *b = (bridge *)e;
+    if (b->ppp) {
+        /* the caller hears CONNECT at the end of the block the call came up
+         * in; start talking the block after */
+        if (++b->polls == 2) sm2_ppp_start(b->ppp);
+        sm2_ppp_poll(b->ppp);
+    }
     if (b->paused && b->conn && e->call && sm2_call_room(e->call, e) > 8192) {
         b->paused = 0;
         sm2_conn_pause(b->conn, 0);
@@ -233,6 +258,54 @@ sm2_end *sm2_bridge_echo(int *count)
     return &b->end;
 }
 
+/* ---- PPP and SLIP ---- */
+
+static int ppp_write(void *ctx, const unsigned char *d, int n)
+{
+    bridge *b = (bridge *)ctx;
+    sm2_call *c = b->end.call;
+    if (!c || b->conn_gone) return n;
+    if (sm2_call_is_data(c)) return sm2_call_send(c, &b->end, d, n);
+    return b->far_on ? sm2_far_write(&b->fm, d, n) : n;
+}
+
+static int ppp_room(void *ctx)
+{
+    bridge *b = (bridge *)ctx;
+    sm2_call *c = b->end.call;
+    if (!c) return 1 << 20;
+    if (sm2_call_is_data(c)) return sm2_call_room(c, &b->end);
+    return b->far_on ? sm2_far_room(&b->fm) : 0;
+}
+
+static int ppp_queued(void *ctx)
+{
+    bridge *b = (bridge *)ctx;
+    sm2_call *c = b->end.call;
+    if (!c || sm2_call_is_data(c) || !b->far_on) return 0;
+    return SM2_FAR_QCAP - sm2_far_room(&b->fm);
+}
+
+static void ppp_hangup(void *ctx, const char *why)
+{
+    bridge *b = (bridge *)ctx;
+    (void)why;
+    b->conn_gone = 1;          /* hang up once the last bytes have gone */
+}
+
+sm2_end *sm2_bridge_ppp(sm2_loop *loop, int slip, const sm2_ppp_cfg *cfg, int *count)
+{
+    bridge *b = alloc(B_PPP, slip ? "slip" : "ppp", count);
+    sm2_ppp_link l;
+    l.write = ppp_write;
+    l.room = ppp_room;
+    l.queued = ppp_queued;
+    l.hangup = ppp_hangup;
+    l.ctx = b;
+    b->ppp = sm2_ppp_new(loop, slip, cfg, &l, b->tag);
+    return &b->end;
+}
+
 sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int telnet,
                             const char *term, int *count, char *err, int errlen)
 {
@@ -254,7 +327,7 @@ void sm2_bridge_joined(sm2_end *e)
 {
     bridge *b = (bridge *)e;
     b->joined = 1;
-    if (b->kind == B_ECHO) { pick_up(b); return; }
+    if (b->kind == B_ECHO || b->kind == B_PPP) { pick_up(b); return; }
     if (b->kind != B_GATEWAY) return;
     if (b->connected) pick_up(b);
     else if (b->refused || b->unreachable) sm2_call_refuse(e->call, b->refused ? SM2_END_BUSY : SM2_END_FAILED);

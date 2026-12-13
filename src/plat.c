@@ -64,6 +64,7 @@ int sm2_sock_nonblock(sm2_sock s)
 int sm2_sock_read(sm2_sock s, void *buf, int n) { return recv(s, (char *)buf, n, 0); }
 int sm2_sock_write(sm2_sock s, const void *buf, int n) { return send(s, (const char *)buf, n, 0); }
 int sm2_sock_would_block(void) { return WSAGetLastError() == WSAEWOULDBLOCK; }
+void sm2_sock_shutdown_write(sm2_sock s) { shutdown(s, SD_SEND); }
 
 #else  /* POSIX */
 
@@ -111,6 +112,7 @@ int sm2_sock_nonblock(sm2_sock s)
 int sm2_sock_read(sm2_sock s, void *buf, int n) { return (int)read(s, buf, (size_t)n); }
 int sm2_sock_write(sm2_sock s, const void *buf, int n) { return (int)write(s, buf, (size_t)n); }
 int sm2_sock_would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+void sm2_sock_shutdown_write(sm2_sock s) { shutdown(s, SHUT_WR); }
 
 #endif
 

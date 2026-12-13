@@ -53,13 +53,16 @@ add_library(sm2core STATIC
   src/g711.c
   src/jbuf.c
   src/log.c
+  src/lookup.c
   src/loop.c
   src/md5.c
+  src/nat.c
   src/net.c
   src/peer.c
   src/phonebook.c
   src/plat.c
   src/port.c
+  src/ppp.c
   src/record.c
   src/resamp.c
   src/sip.c
@@ -84,6 +87,7 @@ endif()
 # PulseAudio, Core Audio), so nothing extra is needed to build.
 option(SM2_AUDIO "Play calls on a sound device" ON)
 find_package(Threads REQUIRED)
+target_link_libraries(sm2core PUBLIC Threads::Threads)     # name lookups (lookup.c)
 if(SM2_AUDIO)
   add_library(sm2audio STATIC src/audio_ma.c)
   target_include_directories(sm2audio PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -122,7 +126,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound)
+  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)

@@ -36,6 +36,8 @@ int       sm2_sock_nonblock(sm2_sock s);
 int       sm2_sock_read(sm2_sock s, void *buf, int n);
 int       sm2_sock_write(sm2_sock s, const void *buf, int n);
 int       sm2_sock_would_block(void);  /* the last error was EAGAIN-like */
+/* Send no more: the far end reads end of file, and may still send to us. */
+void      sm2_sock_shutdown_write(sm2_sock s);
 
 /* Make a directory; 0 if it exists now. */
 int       sm2_mkdir(const char *path);

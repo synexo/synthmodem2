@@ -10,6 +10,8 @@
  *             TCP host; it answers once the host accepts the connection
  *   caller    call side: a caller from the network, given a calling modem
  *             of its own, dialling the number its listener names
+ *   ppp       answer side: an answering modem with a PPP or SLIP server
+ *             behind it (ppp.h), putting the caller's computer on a network
  *
  * In a data call (bypass) the modem is left out and the bytes go straight
  * through.  A bridge frees itself when its call is over; *count, if given,
@@ -21,11 +23,14 @@
 #include "call.h"
 #include "conn.h"
 #include "loop.h"
+#include "ppp.h"
 
 sm2_end *sm2_bridge_echo(int *count);
 /* NULL (err says why) if the host name does not resolve. */
 sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int telnet,
                             const char *term, int *count, char *err, int errlen);
+/* slip: SLIP rather than PPP. */
+sm2_end *sm2_bridge_ppp(sm2_loop *loop, int slip, const sm2_ppp_cfg *cfg, int *count);
 /* Takes ownership of conn.  The exchange dials for it next. */
 sm2_end *sm2_bridge_caller(sm2_loop *loop, sm2_conn *conn, int bypass, int *count);
 /* A caller whose dial went nowhere: tell the network caller and free it. */

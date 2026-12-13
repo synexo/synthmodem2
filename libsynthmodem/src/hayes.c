@@ -27,6 +27,9 @@ static const char *const RTEXT[] = { "OK", "CONNECT", "RING", "NO CARRIER", "ERR
 /* what AT commands set; AT&F restores it from the base configuration */
 typedef struct {
     int echo, verbose, quiet, xlevel, dcd_mode, dtr_mode;
+    int speaker, volume;          /* M and L: the application plays the call audio */
+    int flow;                     /* &K: 0 none, 3 RTS/CTS, 4 XON/XOFF; the application applies it */
+    int wmode;                    /* W: what a connection reports (0 DTE rate, 1 carrier and protocol, 2 line rate) */
     int s[NSREG];
     sm_protocol carrier; int automode; sm_i32 min_bps, max_bps;
     int es_orig, es_ofb, es_afb;
@@ -37,7 +40,9 @@ typedef struct {
 struct sm_hayes {
     sm_hayes_io io; void *ctx;
     sm_config base, cfg;
-    prof p, stored;
+    prof p, stored[2];
+    int power_on;                 /* &Y: the stored profile ATZ and power-on load */
+    int loading;                  /* reading a profile's text: no output, no calls */
     int state, offhook, line_up;
     int data;                     /* a data call: no modem, bytes to and from the application */
     int dtr_off;                  /* the DTE dropped DTR (circuit 108/2) */
@@ -52,6 +57,8 @@ struct sm_hayes {
     /* DTE-to-line queue */
     sm_u8 q[QCAP]; sm_i32 qh, ql;
     sm_i32 bps;
+    sm_i32 dte_rate;              /* the serial rate the application locked, 0 for none */
+    int lapm;                     /* the call's error control, for W1 */
 };
 
 /* V.250 +MS carrier tokens, with the ladder automode 1 walks down */
@@ -86,7 +93,7 @@ static int ci_eq(const char *a, const char *b)
 
 static void out(sm_hayes *h, const char *s, int n)
 {
-    if (h->io.to_dte && n > 0) h->io.to_dte(h->ctx, (const sm_u8 *)s, n);
+    if (h->io.to_dte && n > 0 && !h->loading) h->io.to_dte(h->ctx, (const sm_u8 *)s, n);
 }
 static void outs(sm_hayes *h, const char *s) { out(h, s, (int)strlen(s)); }
 static void crlf(sm_hayes *h)
@@ -122,12 +129,19 @@ static int connect_code(sm_i32 bps)
 }
 
 /* ---- profile and configuration ------------------------------------------------ */
+/* S0 rings to answer, S2 escape, S3 CR, S4 LF, S5 BS, S6 dial-tone wait, S7 call
+ * set-up time, S8 comma pause, S9 carrier detect, S10 carrier loss, S11 tone
+ * duration, S12 escape guard time; S18 test timer, S25 DTR delay, S30
+ * inactivity, S38 hang-up delay. */
+static const int FACTORY_S[NSREG] = { 0, 0, 43, 13, 10, 8, 2, 50, 2, 6, 14, 95, 50, 0, 0, 0,
+                                      0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 1, 0, 0, 0, 0, 0 };
 static void factory(prof *p)
 {
-    static const int S[NSREG] = { 0, 0, 43, 13, 10, 8, 2, 50, 2, 6, 14, 95, 50 };
     memset(p, 0, sizeof *p);
-    memcpy(p->s, S, sizeof S);
+    memcpy(p->s, FACTORY_S, sizeof FACTORY_S);
     p->echo = 1; p->verbose = 1; p->xlevel = 4; p->dcd_mode = 1; p->dtr_mode = 2;
+    p->speaker = 1; p->volume = 2;
+    p->flow = 3; p->wmode = 2;
     p->carrier = sm_protocol_available(SM_V90) ? SM_V90 : SM_V22BIS;   /* the best this build has */
     p->automode = 1; p->min_bps = 300; p->max_bps = top_rate(p->carrier);
     p->es_orig = 3; p->es_ofb = 0; p->es_afb = 2;
@@ -180,12 +194,19 @@ static void on_hook(sm_hayes *h, int code)
     if (code >= 0) result(h, code);
 }
 
+/* W0 and W1 name the serial rate in CONNECT when the application locked one; W1 and
+ * W2 name the line rate otherwise. W1 first reports the carrier and the protocol. */
 static void connect_result(sm_hayes *h)
 {
-    char b[24];
-    if (h->p.xlevel == 0 || h->bps <= 0) { result(h, R_CONNECT); return; }
-    sprintf(b, "CONNECT %ld", (long)h->bps);
-    result_text(h, connect_code(h->bps), b);
+    char b[32];
+    sm_i32 shown = h->p.wmode != 2 && h->dte_rate > 0 ? h->dte_rate : h->bps;
+    if (h->p.wmode == 1 && h->bps > 0 && h->p.verbose && !h->p.quiet) {
+        sprintf(b, "CARRIER %ld", (long)h->bps); info(h, b);
+        info(h, h->lapm ? "PROTOCOL: LAPM" : "PROTOCOL: NONE");
+    }
+    if (h->p.xlevel == 0 || shown <= 0) { result(h, R_CONNECT); return; }
+    sprintf(b, "CONNECT %ld", (long)shown);
+    result_text(h, connect_code(shown), b);
 }
 
 static void modem_event(void *ctx, const sm_modem_event *e)
@@ -197,7 +218,7 @@ static void modem_event(void *ctx, const sm_modem_event *e)
         char b[48];
         const sm_connect_info *in = e->info;
         int lapm = in->error_control && !strcmp(in->error_control, "LAPM");
-        h->bps = in->bps;
+        h->bps = in->bps; h->lapm = lapm;
         if (h->p.report_er) { sprintf(b, "+ER: %s", lapm ? "LAPM" : "NONE"); info(h, b); }
         if (h->p.report_dr) {
             const char *c = lapm && in->compression ? in->compression : "";
@@ -366,18 +387,46 @@ static int extended(sm_hayes *h, char *c)
     return 0;
 }
 
+/* One profile as AT command text that rebuilds it from factory settings:
+ * what &V shows and what an application keeps between runs. */
+static void profile_text(const prof *p, char *b)
+{
+    int k, n, j;
+    for (j = 0; j < NCARRIERS; j++) if (CARRIERS[j].p == p->carrier) break;
+    n = sprintf(b, "E%dQ%dV%dX%d&C%d&D%d&K%dM%dL%dW%d", p->echo, p->quiet, p->verbose, p->xlevel,
+                p->dcd_mode, p->dtr_mode, p->flow, p->speaker, p->volume, p->wmode);
+    for (k = 0; k < NSREG; k++)
+        if (k != 1 && p->s[k] != FACTORY_S[k]) n += sprintf(b + n, "S%d=%d", k, p->s[k]);
+    sprintf(b + n, "+MS=%s,%d,%ld,%ld;+ES=%d,%d,%d;+DS=%d;+DS44=%d;+ER=%d;+DR=%d",
+            j < NCARRIERS ? CARRIERS[j].tok : "V22B", p->automode, (long)p->min_bps, (long)p->max_bps,
+            p->es_orig, p->es_ofb, p->es_afb, p->ds_dir, p->ds44_dir, p->report_er, p->report_dr);
+}
+
+static void show_one(sm_hayes *h, const char *title, const prof *p)
+{
+    char b[SM_HAYES_PROFILE_MAX]; int k, n = 0;
+    info(h, title);
+    sprintf(b, "E%d Q%d V%d X%d &C%d &D%d &K%d M%d L%d W%d", p->echo, p->quiet, p->verbose, p->xlevel,
+            p->dcd_mode, p->dtr_mode, p->flow, p->speaker, p->volume, p->wmode);
+    outs(h, b); crlf(h);
+    for (k = 0; k < NSREG; k++) {
+        if (k > 12 && p->s[k] == FACTORY_S[k]) continue;   /* the rest only when set */
+        n += sprintf(b + n, "S%02d:%03d ", k, p->s[k]);
+        if (n > 60) { outs(h, b); crlf(h); n = 0; }
+    }
+    if (n) { outs(h, b); crlf(h); }
+    for (k = 0; k < NCARRIERS; k++) if (CARRIERS[k].p == p->carrier) break;
+    sprintf(b, "+MS: %s,%d,%ld,%ld  +ES: %d,%d,%d  +DS: %d  +DS44: %d  +ER: %d  +DR: %d",
+            k < NCARRIERS ? CARRIERS[k].tok : "?", p->automode, (long)p->min_bps, (long)p->max_bps,
+            p->es_orig, p->es_ofb, p->es_afb, p->ds_dir, p->ds44_dir, p->report_er, p->report_dr);
+    outs(h, b); crlf(h);
+}
+
 static void show_profile(sm_hayes *h)
 {
-    char b[160]; int k, n;
-    sprintf(b, "E%d Q%d V%d X%d &C%d &D%d", h->p.echo, h->p.quiet, h->p.verbose, h->p.xlevel, h->p.dcd_mode, h->p.dtr_mode);
-    info(h, b);
-    n = 0;
-    for (k = 0; k <= 12; k++) n += sprintf(b + n, "S%02d:%03d ", k, h->p.s[k]);
-    info(h, b);
-    show_ms(h);
-    sprintf(b, "+ES: %d,%d,%d  +DS: %d  +DS44: %d  +ER: %d  +DR: %d", h->p.es_orig, h->p.es_ofb, h->p.es_afb,
-            h->p.ds_dir, h->p.ds44_dir, h->p.report_er, h->p.report_dr);
-    info(h, b);
+    show_one(h, "ACTIVE PROFILE:", &h->p);
+    show_one(h, h->power_on ? "STORED PROFILE 0:" : "STORED PROFILE 0 (&Y0):", &h->stored[0]);
+    show_one(h, h->power_on ? "STORED PROFILE 1 (&Y1):" : "STORED PROFILE 1:", &h->stored[1]);
 }
 
 /* returns: 1 ok (send OK), 0 error, 2 handled (no final OK: a call started or the result is sent) */
@@ -389,35 +438,39 @@ static int run_line(sm_hayes *h, char *s)
         if (c == ' ') continue;
         switch (c) {
         case 'A':
-            if (h->offhook) return 0;
+            if (h->offhook || h->loading) return 0;
             do_answer(h); return 2;
         case 'D':
-            if (h->offhook) return 0;
+            if (h->offhook || h->loading) return 0;
             do_dial(h, s); return 2;
         case 'E': v = num_arg((const char **)&s, 0); if (v > 1) return 0; h->p.echo = v; break;
         case 'Q': v = num_arg((const char **)&s, 0); if (v > 1) return 0; h->p.quiet = v; break;
         case 'V': v = num_arg((const char **)&s, 0); if (v > 1) return 0; h->p.verbose = v; break;
         case 'X': v = num_arg((const char **)&s, 0); if (v > 4) return 0; h->p.xlevel = v; break;
-        case 'L': case 'M': case 'P': case 'T': case 'B': case 'N': case 'W': case 'Y':
+        case 'M': v = num_arg((const char **)&s, 0); if (v > 3) return 0; h->p.speaker = v; break;
+        case 'L': v = num_arg((const char **)&s, 0); if (v > 3) return 0; h->p.volume = v; break;
+        case 'W': v = num_arg((const char **)&s, 0); if (v > 2) return 0; h->p.wmode = v; break;
+        case 'P': case 'T': case 'B': case 'N': case 'Y':
             if (num_arg((const char **)&s, 0) < 0) return 0;
-            break;   /* speaker, dial mode and the like: nothing to act on here */
+            break;   /* dial mode and the like: nothing to act on here */
         case 'H':
             v = num_arg((const char **)&s, 0);
-            if (v > 1) return 0;
+            if (v > 1 || h->loading) return 0;
             if (v == 0 && h->offhook) on_hook(h, -1);
             break;
         case 'O':
             v = num_arg((const char **)&s, 0);
-            if (!online || v > 1) return 0;
+            if (!online || v > 1 || h->loading) return 0;
             if (v == 1 && (!h->m || !sm_modem_retrain(h->m))) return 0;   /* a data call has nothing to retrain */
             h->state = HS_ONLINE; h->esc_n = 0; h->dte_last = h->now;
             if (h->m && sm_modem_bps(h->m)) h->bps = sm_modem_bps(h->m);   /* a renegotiation may have moved it */
             connect_result(h);
             return 2;
         case 'Z':
-            if (num_arg((const char **)&s, 0) > 0) return 0;
+            v = num_arg((const char **)&s, -1);
+            if (v > 1 || h->loading) return 0;
             if (h->offhook) on_hook(h, -1);
-            h->p = h->stored;
+            h->p = h->stored[v < 0 ? h->power_on : v];
             return 1;
         case 'I': {
             char b[64];
@@ -452,10 +505,20 @@ static int run_line(sm_hayes *h, char *s)
             switch (c2) {
             case 'C': if (v > 1) return 0; h->p.dcd_mode = v; break;
             case 'F': if (v) return 0; factory(&h->p); break;
-            case 'V': show_profile(h); break;
-            case 'W': h->stored = h->p; break;
+            case 'V': if (v || h->loading) return 0; show_profile(h); break;
+            case 'W':
+                if (v > 1 || h->loading) return 0;
+                h->stored[v] = h->p;
+                if (h->io.profile_saved) h->io.profile_saved(h->ctx);
+                break;
+            case 'Y':
+                if (v > 1 || h->loading) return 0;
+                h->power_on = v;
+                if (h->io.profile_saved) h->io.profile_saved(h->ctx);
+                break;
             case 'D': if (v > 3) return 0; h->p.dtr_mode = v; break;
-            case 'K': case 'S': case 'Y': case 'Q': case 'R': break;   /* no V.24 circuits to steer */
+            case 'K': if (v != 0 && v != 3 && v != 4) return 0; h->p.flow = v; break;
+            case 'S': case 'Q': case 'R': break;   /* nothing to steer */
             default: return 0;
             }
             break;
@@ -495,7 +558,7 @@ sm_hayes *sm_hayes_new(const sm_hayes_io *io, void *ctx)
     h->io = *io; h->ctx = ctx;
     sm_config_default(&h->base, sm_protocol_available(SM_V90) ? SM_V90 : SM_V22BIS);
     factory(&h->p);
-    h->stored = h->p;
+    h->stored[0] = h->stored[1] = h->p;
     build_cfg(h);
     return h;
 }
@@ -606,7 +669,7 @@ void sm_hayes_dtr(sm_hayes *h, int on)
             break;
         case 3:                                   /* &D3: hang up and reset, as ATZ */
             if (h->offhook) on_hook(h, -1);
-            h->p = h->stored;
+            h->p = h->stored[h->power_on];
             break;
         default: break;                           /* &D0: ignored */
         }
@@ -706,3 +769,55 @@ int sm_hayes_dcd(const sm_hayes *h)
     return !h->p.dcd_mode || h->state == HS_ONLINE || h->state == HS_ONLINE_CMD;
 }
 int sm_hayes_ri(const sm_hayes *h) { return !h->offhook && h->now < h->ri_until; }
+
+void sm_hayes_speaker(const sm_hayes *h, int *mode, int *level)
+{
+    if (mode) *mode = h->p.speaker;
+    if (level) *level = h->p.volume;
+}
+
+int  sm_hayes_flow(const sm_hayes *h) { return h->p.flow; }
+void sm_hayes_set_dte_rate(sm_hayes *h, sm_i32 bps) { h->dte_rate = bps > 0 ? bps : 0; }
+
+int sm_hayes_profile_get(const sm_hayes *h, int which, char *buf, int len)
+{
+    char b[SM_HAYES_PROFILE_MAX];
+    const prof *p;
+    if (which < -1 || which > 1 || !buf || len <= 0) return -1;
+    p = which < 0 ? &h->p : &h->stored[which];
+    profile_text(p, b);
+    if ((int)strlen(b) >= len) return -1;
+    strcpy(buf, b);
+    return 0;
+}
+
+int sm_hayes_profile_set(sm_hayes *h, int which, const char *text)
+{
+    char b[SM_HAYES_PROFILE_MAX];
+    prof keep;
+    int r;
+    if (which < 0 || which > 1 || !text || strlen(text) >= sizeof b) return -1;
+    strcpy(b, text);
+    if ((b[0] == 'A' || b[0] == 'a') && (b[1] == 'T' || b[1] == 't')) memmove(b, b + 2, strlen(b + 2) + 1);
+    keep = h->p;
+    factory(&h->p);
+    h->loading = 1;
+    r = run_line(h, b);
+    h->loading = 0;
+    if (r == 1) h->stored[which] = h->p;
+    h->p = keep;
+    return r == 1 ? 0 : -1;
+}
+
+int sm_hayes_power_on(const sm_hayes *h) { return h->power_on; }
+
+void sm_hayes_set_power_on(sm_hayes *h, int which)
+{
+    if (which == 0 || which == 1) h->power_on = which;
+}
+
+void sm_hayes_reset(sm_hayes *h)
+{
+    if (h->offhook) on_hook(h, -1);
+    h->p = h->stored[h->power_on];
+}

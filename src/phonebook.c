@@ -17,7 +17,7 @@ struct sm2_phonebook {
     int n;
 };
 
-static const char *const KIND[] = { "none", "echo", "telnet", "tcp", "sip", "peer", "port" };
+static const char *const KIND[] = { "none", "echo", "telnet", "tcp", "sip", "peer", "port", "hunt" };
 
 const char *sm2_target_kind_name(sm2_target_kind k)
 {
@@ -108,9 +108,9 @@ int sm2_target_parse(const char *s, sm2_target *t, char *err, int errlen)
         strcpy(t->host, s + 4);
         return 0;
     }
-    if (prefix(s, "port:")) {
-        t->kind = SM2_T_PORT;
-        if (!s[5] || strlen(s + 5) >= sizeof t->name) { snprintf(err, (size_t)errlen, "bad port name \"%s\"", s); return -1; }
+    if (prefix(s, "port:") || prefix(s, "hunt:")) {
+        t->kind = prefix(s, "port:") ? SM2_T_PORT : SM2_T_HUNT;
+        if (!s[5] || strlen(s + 5) >= sizeof t->name) { snprintf(err, (size_t)errlen, "bad name \"%s\"", s); return -1; }
         strcpy(t->name, s + 5);
         return 0;
     }
@@ -131,7 +131,7 @@ void sm2_target_format(const sm2_target *t, char *buf, int len)
         snprintf(buf, (size_t)len, strchr(t->host, ':') ? "%s:[%s]:%d" : "%s:%s:%d", k, t->host, t->port);
         break;
     case SM2_T_SIP:  snprintf(buf, (size_t)len, "sip:%s", t->host); break;
-    case SM2_T_PORT: snprintf(buf, (size_t)len, "port:%s", t->name); break;
+    case SM2_T_PORT: case SM2_T_HUNT: snprintf(buf, (size_t)len, "%s:%s", k, t->name); break;
     default:         snprintf(buf, (size_t)len, "%s", k); break;
     }
 }

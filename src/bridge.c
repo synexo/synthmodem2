@@ -1,0 +1,280 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Joseph Quinn
+ *
+ * Bridges (see bridge.h).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "bridge.h"
+#include "far.h"
+#include "log.h"
+
+#define DRAIN_BLOCKS 500     /* after the far side closes, up to 10 s to send what it said last */
+
+enum { B_ECHO, B_GATEWAY, B_CALLER };
+
+typedef struct {
+    sm2_end end;
+    int kind;
+    char tag[96];
+    int *count;
+    sm2_conn *conn;
+    sm2_far fm;
+    int far_on, paused, warned;
+    int connected, refused, unreachable;  /* gateway: how the connect went, before it joined */
+    int joined;
+    int conn_gone, drain;
+} bridge;
+
+static void bridge_free(bridge *b)
+{
+    if (b->conn) sm2_conn_close_after_flush(b->conn);
+    if (b->far_on) sm2_far_done(&b->fm);
+    if (b->count) (*b->count)--;
+    free(b);
+}
+
+/* The bridge's own end of the call is over (it left). */
+static void leave(bridge *b)
+{
+    if (b->end.call) sm2_call_leave(b->end.call, &b->end);
+    bridge_free(b);
+}
+
+/* ---- the modem ---- */
+
+static void far_data(void *ctx, const unsigned char *d, int n)
+{
+    bridge *b = (bridge *)ctx;
+    if (b->kind == B_ECHO) { sm2_far_write(&b->fm, d, n); return; }
+    if (!b->conn || b->conn_gone) return;
+    if (sm2_conn_write(b->conn, d, n) < n && !b->warned) {
+        LOGW(b->tag, "network is not keeping up; data lost");
+        b->warned = 1;
+    }
+}
+
+static void far_lost(void *ctx, const char *why)
+{
+    bridge *b = (bridge *)ctx;
+    (void)why;
+    b->conn_gone = 1;           /* nothing more will come; leave at the next block */
+    b->drain = DRAIN_BLOCKS;
+}
+
+static void start_far(bridge *b, sm_role role)
+{
+    sm2_far_sink fs;
+    fs.connected = NULL;
+    fs.data = far_data;
+    fs.lost = far_lost;
+    fs.ctx = b;
+    sm2_far_init(&b->fm, role, b->tag, &fs);
+    b->far_on = 1;
+}
+
+/* An answering bridge picks up: the call comes up, and its modem starts
+ * (an answerer is not told answered(); it is the one answering). */
+static void pick_up(bridge *b)
+{
+    sm2_call_answer(b->end.call);
+    if (!sm2_call_is_data(b->end.call)) start_far(b, SM_ANSWER);
+    else if (b->conn && !b->paused) {
+        /* hold what the host says until the caller has heard CONNECT */
+        b->paused = 1;
+        sm2_conn_pause(b->conn, 1);
+    }
+}
+
+/* ---- the connection ---- */
+
+static void conn_connected(void *ctx)
+{
+    bridge *b = (bridge *)ctx;
+    LOGI(b->tag, "%s accepted the connection", sm2_conn_peer(b->conn));
+    b->connected = 1;
+    if (b->joined && b->end.call) pick_up(b);
+}
+
+static void conn_failed(void *ctx, int refused, const char *why)
+{
+    bridge *b = (bridge *)ctx;
+    LOGI(b->tag, "%s", why);
+    if (refused) b->refused = 1; else b->unreachable = 1;
+    if (b->joined && b->end.call) sm2_call_refuse(b->end.call, refused ? SM2_END_BUSY : SM2_END_FAILED);
+}
+
+static void conn_data(void *ctx, const unsigned char *d, int n)
+{
+    bridge *b = (bridge *)ctx;
+    sm2_call *c = b->end.call;
+    int took;
+    if (!c || sm2_call_state_of(c) != SM2_CALL_UP) return;   /* typing while it rings goes nowhere */
+    if (sm2_call_is_data(c)) {
+        took = sm2_call_send(c, &b->end, d, n);
+        if (took < n && !b->warned) { LOGW(b->tag, "the far end is not keeping up; data lost"); b->warned = 1; }
+        if (!b->paused && sm2_call_room(c, &b->end) < 4096) { b->paused = 1; sm2_conn_pause(b->conn, 1); }
+        return;
+    }
+    if (!b->far_on) return;
+    took = sm2_far_write(&b->fm, d, n);
+    if (took < n) LOGW(b->tag, "modem queue full; data lost");
+    if (!b->paused && sm2_far_room(&b->fm) < 4096) { b->paused = 1; sm2_conn_pause(b->conn, 1); }
+}
+
+static void conn_closed(void *ctx)
+{
+    bridge *b = (bridge *)ctx;
+    LOGI(b->tag, "%s hung up", sm2_conn_peer(b->conn));
+    b->conn_gone = 1;
+}
+
+static void set_sink(bridge *b)
+{
+    sm2_conn_sink cs;
+    cs.connected = conn_connected;
+    cs.failed = conn_failed;
+    cs.data = conn_data;
+    cs.closed = conn_closed;
+    cs.ctx = b;
+    sm2_conn_set_sink(b->conn, &cs);
+}
+
+/* ---- the end ---- */
+
+static void b_tx(sm2_end *e, float *out, int n)
+{
+    bridge *b = (bridge *)e;
+    if (!b->far_on) { memset(out, 0, (size_t)n * sizeof *out); return; }
+    sm2_far_audio_tx(&b->fm, out, n);
+}
+
+static void b_rx(sm2_end *e, const float *in, int n)
+{
+    bridge *b = (bridge *)e;
+    if (!b->far_on) {                 /* a network caller who hung up while it rang */
+        if (b->conn_gone) leave(b);
+        return;
+    }
+    sm2_far_audio_rx(&b->fm, in, n);
+    if (b->paused && b->conn && !b->conn_gone && sm2_far_room(&b->fm) > SM2_FAR_QCAP / 2) {
+        b->paused = 0;
+        sm2_conn_pause(b->conn, 0);
+    }
+    /* the far side is gone: let the modem finish sending, then hang up */
+    if (b->conn_gone && (sm2_far_drained(&b->fm) || ++b->drain > DRAIN_BLOCKS)) leave(b);
+}
+
+static int b_data(sm2_end *e, const unsigned char *d, int n)
+{
+    bridge *b = (bridge *)e;
+    if (b->kind == B_ECHO) return e->call ? sm2_call_send(e->call, e, d, n) : n;
+    if (!b->conn || b->conn_gone) return n;
+    return sm2_conn_write(b->conn, d, n);
+}
+
+static int b_room(sm2_end *e)
+{
+    bridge *b = (bridge *)e;
+    if (b->kind == B_ECHO) return e->call ? sm2_call_room(e->call, e) : 1 << 20;
+    return b->conn && !b->conn_gone ? sm2_conn_room(b->conn) : 1 << 20;
+}
+
+static void b_poll(sm2_end *e)
+{
+    bridge *b = (bridge *)e;
+    if (b->paused && b->conn && e->call && sm2_call_room(e->call, e) > 8192) {
+        b->paused = 0;
+        sm2_conn_pause(b->conn, 0);
+    }
+    if (b->conn_gone) leave(b);
+}
+
+static void b_answered(sm2_end *e)
+{
+    bridge *b = (bridge *)e;          /* a network caller's call was answered */
+    if (!sm2_call_is_data(e->call)) start_far(b, SM_ORIGINATE);
+}
+
+static void b_ended(sm2_end *e, sm2_end_why why)
+{
+    bridge *b = (bridge *)e;
+    e->call = NULL;
+    if (b->kind == B_CALLER && b->conn && !b->conn_gone) {
+        if (why == SM2_END_BUSY) sm2_conn_send_text(b->conn, "BUSY\r\n");
+        else if (why == SM2_END_NOANSWER) sm2_conn_send_text(b->conn, "NO ANSWER\r\n");
+        else if (why == SM2_END_FAILED) sm2_conn_send_text(b->conn, "NO CARRIER\r\n");
+    }
+    bridge_free(b);
+}
+
+static const sm2_end_ops OPS = { b_tx, b_rx, b_data, b_room, b_poll, NULL, b_answered, b_ended };
+
+static bridge *alloc(int kind, const char *tag, int *count)
+{
+    bridge *b = (bridge *)calloc(1, sizeof *b);
+    if (!b) abort();
+    b->kind = kind;
+    b->end.ops = &OPS;
+    b->end.name = b->tag;
+    snprintf(b->tag, sizeof b->tag, "%s", tag);
+    b->count = count;
+    if (count) (*count)++;
+    return b;
+}
+
+sm2_end *sm2_bridge_echo(int *count)
+{
+    bridge *b = alloc(B_ECHO, "echo", count);
+    return &b->end;
+}
+
+sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int telnet,
+                            const char *term, int *count, char *err, int errlen)
+{
+    char tag[96];
+    bridge *b;
+    sm2_conn_sink cs;
+    snprintf(tag, sizeof tag, "gateway %s:%d", host, port);
+    b = alloc(B_GATEWAY, tag, count);
+    memset(&cs, 0, sizeof cs);
+    b->conn = sm2_conn_connect(loop, host, port, telnet ? SM2_CONN_TELNET_CLIENT : SM2_CONN_RAW,
+                               &cs, err, errlen);
+    if (!b->conn) { bridge_free(b); return NULL; }
+    if (term) sm2_conn_set_term(b->conn, term);
+    set_sink(b);
+    return &b->end;
+}
+
+void sm2_bridge_joined(sm2_end *e)
+{
+    bridge *b = (bridge *)e;
+    b->joined = 1;
+    if (b->kind == B_ECHO) { pick_up(b); return; }
+    if (b->kind != B_GATEWAY) return;
+    if (b->connected) pick_up(b);
+    else if (b->refused || b->unreachable) sm2_call_refuse(e->call, b->refused ? SM2_END_BUSY : SM2_END_FAILED);
+}
+
+sm2_end *sm2_bridge_caller(sm2_loop *loop, sm2_conn *conn, int bypass, int *count)
+{
+    char tag[96];
+    bridge *b;
+    (void)loop;
+    snprintf(tag, sizeof tag, "caller %s", sm2_conn_peer(conn));
+    b = alloc(B_CALLER, tag, count);
+    b->conn = conn;
+    b->end.bypass = bypass;
+    set_sink(b);
+    return &b->end;
+}
+
+void sm2_bridge_caller_failed(sm2_end *e, const char *why)
+{
+    bridge *b = (bridge *)e;
+    LOGI(b->tag, "%s", why);
+    if (b->conn) sm2_conn_send_text(b->conn, "NO CARRIER\r\n");
+    bridge_free(b);
+}

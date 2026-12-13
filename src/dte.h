@@ -17,10 +17,17 @@
  *                    connects raises DTR; one that leaves drops it.
  *
  * Settings in the port's section that apply here:
- *   baud    serial line rate (default 38400)
+ *   baud    serial line rate (default 38400).  The port stays locked at it,
+ *           as an external modem's serial side does; ATW0 and ATW1 report
+ *           it in CONNECT, ATW2 (the default) the line rate.
  *   lines   serial only, yes: the modem's DCD drives our DTR pin and the
  *           other side's DTR is read from our DSR pin, as a null-modem
  *           cable wires them (default no)
+ *
+ * A serial port follows AT&K, which a profile keeps: &K3 (the default) RTS/CTS,
+ * &K4 XON/XOFF, &K0 none.  A cable with no RTS and CTS wires needs &K0, in the
+ * port's init string or its saved profile.  Every DTE stops reading while the
+ * modem's queue is full, so flow control (or TCP) holds the other side back.
  */
 #ifndef SM2_DTE_H
 #define SM2_DTE_H

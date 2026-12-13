@@ -39,6 +39,7 @@ int main(void)
     CHECK(parses("peer:otherhost", SM2_T_PEER, "otherhost", 6400));
     CHECK(parses("sip:modem@192.168.1.50", SM2_T_SIP, "modem@192.168.1.50", 0));
     CHECK(parses("port:dosbox", SM2_T_PORT, NULL, 0));
+    CHECK(parses("hunt:bbs", SM2_T_HUNT, NULL, 0));
     CHECK(parses("bbs.example.com", SM2_T_TELNET, "bbs.example.com", 23));
     CHECK(parses("bbs.example.com:6502", SM2_T_TELNET, "bbs.example.com", 6502));
     CHECK(parses("192.168.1.2", SM2_T_TELNET, "192.168.1.2", 23));
@@ -50,6 +51,7 @@ int main(void)
     CHECK(fails("telnet:::1"));               /* IPv6 must be bracketed */
     CHECK(fails("5551234"));                  /* a bare number is not a target */
     CHECK(fails("port:"));
+    CHECK(fails("hunt:"));
 
     CHECK(sm2_target_parse("telnet:[::1]:23", &t, err, sizeof err) == 0);
     sm2_target_format(&t, buf, sizeof buf);

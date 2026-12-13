@@ -10,6 +10,7 @@
  *   sip:user@host[:port]      a SIP call
  *   peer:host[:port]          another synthmodem2's audio line, port 6400
  *   port:name                 another modem port in this server
+ *   hunt:name                 the first free port of a hunt group
  *
  * The [phonebook] section maps numbers to targets.  A dial string that is not
  * in the phonebook is read as a target itself, so ATDT bbs.example.com:2323
@@ -28,14 +29,15 @@ typedef enum {
     SM2_T_TCP,
     SM2_T_SIP,
     SM2_T_PEER,
-    SM2_T_PORT
+    SM2_T_PORT,
+    SM2_T_HUNT
 } sm2_target_kind;
 
 typedef struct {
     sm2_target_kind kind;
     char host[256];        /* telnet, tcp, peer; sip: everything after "sip:" */
     int  port;             /* 0 where the kind has none */
-    char name[64];         /* port: the port's name */
+    char name[64];         /* port, hunt: the port's or the group's name */
 } sm2_target;
 
 typedef struct sm2_phonebook sm2_phonebook;

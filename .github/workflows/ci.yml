@@ -2,8 +2,9 @@
 # Copyright (C) 2026 Joseph Quinn
 #
 # synthmodem2 on every push to main and every pull request: Linux (GCC and
-# Clang) and Windows (MSVC, and MinGW cross-compiled), with the tests run
-# wherever the binaries can run.  The library's own full workflow, with the
+# Clang), ARM Linux for a Raspberry Pi (64-bit on an ARM runner, 32-bit
+# cross-compiled and tested under QEMU) and Windows (MSVC, and MinGW
+# cross-compiled), with the tests run wherever the binaries can run.  The library's own full workflow, with the
 # DOS builds, is libsynthmodem.yml (run by hand).
 name: CI
 
@@ -28,6 +29,48 @@ jobs:
         run: cmake --build build -j4
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  # Built on Ubuntu 22.04 so the binaries run on Raspberry Pi OS Bookworm
+  # (glibc 2.36) and later.
+  linux-arm64:
+    name: Linux ARM 64-bit (Raspberry Pi)
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build
+        run: cmake --build build -j4
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthmodem2-linux-arm64
+          path: |
+            build/synthmodem2
+            synthmodem2.ini
+            contrib/synthmodem2.service
+
+  linux-armhf:
+    name: Linux ARM 32-bit (cross-compile, tests under QEMU)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the cross compiler and QEMU
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user
+      - name: Configure
+        run: cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake
+      - name: Build
+        run: cmake --build build-armhf -j4
+      - name: Test
+        run: ctest --test-dir build-armhf --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthmodem2-linux-armhf
+          path: |
+            build-armhf/synthmodem2
+            synthmodem2.ini
+            contrib/synthmodem2.service
 
   library:
     name: libsynthmodem (make check)

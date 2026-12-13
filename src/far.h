@@ -2,11 +2,11 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 Joseph Quinn
  *
- * The far-end modem: a softmodem on the other end of a port's audio line,
- * the gateway side of a call.  It talks real modem audio with the port's
- * modem, and hands the bytes it receives to a service (the echo, a telnet
- * host, a caller from the network); bytes from the service wait in a queue
- * until the modems are connected, then go out as fast as the carrier allows.
+ * A bridge's softmodem (bridge.h): the answering modem of a service, or the
+ * calling modem given to a caller from the network.  It talks real modem
+ * audio with the other end of the call and hands the bytes it receives to
+ * its bridge; bytes for it wait in a queue until the modems are connected,
+ * then go out as fast as the carrier allows.  It offers every protocol.
  */
 #ifndef SM2_FAR_H
 #define SM2_FAR_H
@@ -31,12 +31,12 @@ typedef struct {
     int qh, ql;
 } sm2_far;
 
-/* role: SM_ANSWER when the port dialled out, SM_ORIGINATE when a caller
- * from outside rings the port.  The far modem offers every protocol. */
+/* role: SM_ANSWER for a service, SM_ORIGINATE for a network caller. */
 void sm2_far_init(sm2_far *f, sm_role role, const char *tag, const sm2_far_sink *sink);
 void sm2_far_done(sm2_far *f);
-/* One block: from_port in, to_port out. */
-void sm2_far_audio(sm2_far *f, const float *from_port, float *to_port, int n);
+/* One block: what the modem sends, then what it hears. */
+void sm2_far_audio_tx(sm2_far *f, float *out, int n);
+void sm2_far_audio_rx(sm2_far *f, const float *in, int n);
 int  sm2_far_write(sm2_far *f, const unsigned char *d, int n);   /* bytes taken */
 int  sm2_far_room(const sm2_far *f);
 /* Nothing queued and nothing left in the modem to send. */

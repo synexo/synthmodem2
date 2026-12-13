@@ -20,6 +20,7 @@ int main(void)
     static harness h;
     sm2_cfg *c = sm2_cfg_new();
     sm2_phonebook *pb;
+    sm2_exchange *x;
     char err[200];
 
     sm2_log_init(getenv("V") ? SM_LOG_INFO : SM_LOG_WARN);
@@ -29,7 +30,10 @@ int main(void)
     if (!pb) return TEST_DONE();
 
     h.loop = sm2_loop_new(1);
-    h.port = sm2_port_new(h.loop, "test", pb, c, NULL, err, sizeof err);
+    x = sm2_exchange_new(h.loop, pb, c, err, sizeof err);
+    CHECK(x != NULL);
+    if (!x) return TEST_DONE();
+    h.port = sm2_port_new(x, "test", c, NULL, err, sizeof err);
     h_attach(&h, h.loop, h.port);
 
     CHECK(run_until(&h, "AT\r", "OK", 2));
@@ -57,6 +61,7 @@ int main(void)
     CHECK(run_until(&h, "ATDTecho\r", "CONNECT", 40));
 
     sm2_port_free(h.port);
+    sm2_exchange_free(x);
     sm2_loop_free(h.loop);
     sm2_phonebook_free(pb);
     sm2_cfg_free(c);

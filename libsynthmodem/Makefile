@@ -20,7 +20,7 @@ LIBS    = -lm
 LIBSRC  = $(wildcard src/*.c)
 LIBOBJ  = $(LIBSRC:src/%.c=$(BUILD)/%.o)
 LIB     = $(BUILD)/libsynthmodem.a
-TOOLS   = $(BUILD)/smconsole$(EXE) $(BUILD)/smtest$(EXE) $(BUILD)/smpeer$(EXE) $(BUILD)/ecpeer$(EXE) $(BUILD)/hdata$(EXE)
+TOOLS   = $(BUILD)/smconsole$(EXE) $(BUILD)/smtest$(EXE) $(BUILD)/smpeer$(EXE) $(BUILD)/ecpeer$(EXE) $(BUILD)/hdata$(EXE) $(BUILD)/hprof$(EXE)
 EXAMPLES = $(BUILD)/loopback$(EXE) $(BUILD)/hayes2$(EXE)
 
 all: $(LIB) $(TOOLS) $(EXAMPLES)
@@ -54,11 +54,15 @@ $(BUILD)/ecpeer$(EXE): test/ecpeer.c $(LIB)
 $(BUILD)/hdata$(EXE): test/hdata.c $(LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $< $(LIB) $(LIBS) -o $@
 
+$(BUILD)/hprof$(EXE): test/hprof.c $(LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $< $(LIB) $(LIBS) -o $@
+
 $(BUILD)/%$(EXE): examples/%.c $(LIB)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) $< $(LIB) $(LIBS) -o $@
 
 check: all
 	$(BUILD)/hdata$(EXE)
+	$(BUILD)/hprof$(EXE)
 	$(BUILD)/smtest$(EXE) all
 	$(BUILD)/loopback$(EXE) V34 && $(BUILD)/hayes2$(EXE) V22B > $(BUILD)/hayes2.log
 	BUILD=$(BUILD) EXE=$(EXE) sh test/console/run.sh

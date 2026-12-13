@@ -29,6 +29,7 @@ void      sm2_loop_unwatch(sm2_loop *l, sm2_sock s);      /* both directions */
  * there is nothing left to send, or a virtual-time loop never moves on. */
 int       sm2_loop_watch_write(sm2_loop *l, sm2_sock s, sm2_io_fn on_write, void *ctx);
 void      sm2_loop_unwatch_write(sm2_loop *l, sm2_sock s);
+void      sm2_loop_unwatch_read(sm2_loop *l, sm2_sock s);   /* keeps a write watch */
 
 /* While a hold is taken (a TCP connect in progress), virtual time stands
  * still and the loop waits for the network in real time, so a call does not

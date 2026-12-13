@@ -1,0 +1,36 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Joseph Quinn
+ *
+ * Bridges: ends made of a softmodem and something that deals in bytes.
+ * The exchange makes them; nothing else needs to.
+ *
+ *   echo      answer side: an answering modem that sends back what it gets
+ *   gateway   answer side: an answering modem whose data goes to a telnet or
+ *             TCP host; it answers once the host accepts the connection
+ *   caller    call side: a caller from the network, given a calling modem
+ *             of its own, dialling the number its listener names
+ *
+ * In a data call (bypass) the modem is left out and the bytes go straight
+ * through.  A bridge frees itself when its call is over; *count, if given,
+ * counts it while it lives (a service's busy nodes, a listener's callers).
+ */
+#ifndef SM2_BRIDGE_H
+#define SM2_BRIDGE_H
+
+#include "call.h"
+#include "conn.h"
+#include "loop.h"
+
+sm2_end *sm2_bridge_echo(int *count);
+/* NULL (err says why) if the host name does not resolve. */
+sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int telnet,
+                            const char *term, int *count, char *err, int errlen);
+/* Takes ownership of conn.  The exchange dials for it next. */
+sm2_end *sm2_bridge_caller(sm2_loop *loop, sm2_conn *conn, int bypass, int *count);
+/* A caller whose dial went nowhere: tell the network caller and free it. */
+void     sm2_bridge_caller_failed(sm2_end *e, const char *why);
+/* Point a ringing gateway at its call; it may answer or refuse from now on. */
+void     sm2_bridge_joined(sm2_end *e);
+
+#endif

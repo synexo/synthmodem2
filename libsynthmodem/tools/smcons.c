@@ -582,6 +582,7 @@ int main(int argc, char **argv)
     stdin_tty = isatty(0);
     term_raw();
 
+    memset(&io, 0, sizeof io);
     io.dial = port_dial; io.answer = port_answer; io.hangup = port_hangup;
     io.to_dte = port_out; io.event = port_event;
     sm_config_default(&base, SM_V90);

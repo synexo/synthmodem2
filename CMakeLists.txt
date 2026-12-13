@@ -41,13 +41,13 @@ else()
 endif()
 
 add_library(sm2core STATIC
+  src/bridge.c
   src/config.c
   src/conn.c
   src/dte_dev.c
   src/dte_stdio.c
+  src/exchange.c
   src/far.c
-  src/line_echo.c
-  src/line_net.c
   src/log.c
   src/loop.c
   src/net.c
@@ -74,7 +74,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte)
+  foreach(t config phonebook echo net dte exchange)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
@@ -85,5 +85,6 @@ if(BUILD_TESTING)
   add_test(NAME cli_version COMMAND synthmodem2 --version)
   set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "synthmodem2 [0-9]")
   add_test(NAME cli_check COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/synthmodem2.ini)
-  set_tests_properties(cli_check PROPERTIES PASS_REGULAR_EXPRESSION "configuration OK")
+  add_test(NAME cli_check_external COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/contrib/external-modem.ini)
+  set_tests_properties(cli_check cli_check_external PROPERTIES PASS_REGULAR_EXPRESSION "configuration OK")
 endif()

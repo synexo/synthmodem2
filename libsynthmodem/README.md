@@ -349,6 +349,13 @@ The pointers in an event are valid only during the callback.
 | `sm_hayes_data_up(h, bps)` | a data call has connected: `CONNECT bps` (plain `CONNECT` when `bps` is 0) |
 | `sm_hayes_from_line(h, d, n)` | bytes from the far end of a data call; passed to the DTE while online |
 | `sm_hayes_data_call(h)` | non-zero while the current call is a data call |
+| `sm_hayes_speaker(h, &m, &l)` | the `ATM` and `ATL` settings, for an application that plays the call's audio |
+| `sm_hayes_flow(h)` | the `AT&K` setting (0 none, 3 RTS/CTS, 4 XON/XOFF), for an application to apply to its serial port |
+| `sm_hayes_set_dte_rate(h, bps)` | the serial rate the DTE port is locked at (0, the default, for none), which `ATW0` and `ATW1` report in CONNECT |
+| `sm_hayes_profile_get(h, which, buf, len)` | a stored profile (0 or 1), or the active one (-1), as AT command text that rebuilds it from factory settings |
+| `sm_hayes_profile_set(h, which, text)` | load stored profile 0 or 1 from such text (no output; dialling and the like are refused) |
+| `sm_hayes_power_on(h)`, `sm_hayes_set_power_on(h, which)` | the `AT&Y` profile |
+| `sm_hayes_reset(h)` | hang up and load the power-on profile, as at power-on |
 | `sm_hayes_free(h)` | |
 
 `sm_hayes_io` callbacks:
@@ -361,6 +368,7 @@ The pointers in an event are valid only during the callback.
 | `void to_dte(ctx, d, n)` | echo, result codes, received payload | |
 | `void event(ctx, ev)` | optional (NULL): every `sm_modem` event of the call underneath | |
 | `sm_i32 to_line(ctx, d, n)` | optional (NULL): payload to send on a data call | how many bytes were taken; the rest waits |
+| `void profile_saved(ctx)` | optional (NULL): `AT&W` or `AT&Y` changed the stored profiles, to keep them for the next run | |
 
 ## AT commands
 
@@ -371,12 +379,16 @@ The pointers in an event are valid only during the callback.
 | `ATH` / `ATH0` | hang up |
 | `ATO` / `ATO1` | back to data mode / and retrain first |
 | `+++` | escape to command mode (S2, with S12's guard time either side) |
-| `ATZ`, `AT&F`, `AT&W`, `AT&V` | stored profile, factory profile, store, show |
+| `ATZ0/1`, `AT&W0/1`, `AT&Y0/1` | load or store profile 0 or 1; pick the power-on profile, which a plain `ATZ` loads |
+| `AT&F`, `AT&V` | factory profile; show the active and both stored profiles |
+| `ATM0-3`, `ATL0-3` | speaker off, on until carrier, always, on after dialling until carrier; volume. Kept for the application, which plays the audio if it can |
 | `ATE`, `ATV`, `ATQ`, `ATX0-4` | echo, verbose, quiet, result-code set |
 | `ATI0` `ATI3` `ATI4` | product, version, protocols in this build |
-| `ATSn=v`, `ATSn?` | S0 auto-answer rings, S2 escape, S3/S4/S5 CR/LF/BS, S7 connect timeout, S10 carrier-loss delay, S12 guard time |
+| `ATSn=v`, `ATSn?` | S0 to S31. S0 auto-answer rings, S2 escape, S3/S4/S5 CR/LF/BS, S7 connect timeout, S10 carrier-loss delay, S12 guard time; the rest are kept and stored with the profile |
 | `AT&C0/1` | DCD always on / follows the carrier |
 | `AT&D0-3` | when the application reports DTR off (`sm_hayes_dtr`): ignore, command mode, hang up (default), hang up and reset |
+| `AT&K0/3/4` | flow control none, RTS/CTS (default), XON/XOFF. Kept for the application, which sets up its serial port |
+| `ATW0-2` | CONNECT reports the locked serial rate; the same after `CARRIER <rate>` and `PROTOCOL: LAPM` or `NONE`; the line rate (default). With no locked rate, CONNECT always gives the line rate |
 | `AT+MS=<carrier>[,<automode>[,<min>[,<max>]]]` | V.250 modulation: `B103 V21 V22 V22B V23C V29 V32 V32B V34 V90`. Automode 1 negotiates downward from the carrier with V.8 |
 | `AT+ES=1` / `AT+ES=3,0,2` | buffered only / V.42 with detection |
 | `AT+DS=0/3`, `AT+DS44=0/3` | V.42bis / V.44 off or on |
@@ -386,8 +398,8 @@ The pointers in an event are valid only during the callback.
 
 Result codes: `OK CONNECT RING NO CARRIER ERROR NO DIALTONE BUSY`, verbose or
 numeric (`CONNECT <rate>` gives 5, 10, 11, 12, 13, 14 or 15 for the classic
-rates, else 1). Speaker, V.24-circuit and dial-mode commands (`L M &K &S`)
-are accepted and ignored. In online command mode, received data is discarded,
+rates, else 1). `&S &Q &R` and the dial-mode commands (`P T`) are
+accepted and ignored. In online command mode, received data is discarded,
 as a Hayes modem does.
 
 ## The console
@@ -488,7 +500,8 @@ Check that your licence allows that before publishing it.
 
 ## Tests
 
-- `make check`: data calls through the AT layer (`test/hdata.c`), then a full call on every protocol between two C modems (V.8,
+- `make check`: data calls through the AT layer (`test/hdata.c`), profiles
+  (`test/hprof.c`), then a full call on every protocol between two C modems (V.8,
   training, V.42, a banner and an echo), then the two examples, then the
   console scripts in
   `test/console/` (every `+MS` carrier, answer, busy, S7 timeout, escape and

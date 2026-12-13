@@ -181,7 +181,7 @@ static SSL_CTX *make_server(const char *pem)
     X509_EXTENSION *ext;
     X509V3_CTX v3;
     SSL_CTX *ctx;
-    FILE *f;
+    BIO *f;
 
     X509_set_version(x, 2);
     ASN1_INTEGER_set(X509_get_serialNumber(x), 1);
@@ -200,8 +200,8 @@ static SSL_CTX *make_server(const char *pem)
     X509_EXTENSION_free(ext);
     X509_sign(x, key, EVP_sha256());
 
-    f = fopen(pem, "w");
-    if (f) { PEM_write_X509(f, x); fclose(f); }
+    f = BIO_new_file(pem, "w");             /* a BIO, not a FILE: no C runtime shared with OpenSSL */
+    if (f) { PEM_write_bio_X509(f, x); BIO_free(f); }
     ctx = SSL_CTX_new(TLS_server_method());
     SSL_CTX_use_certificate(ctx, x);
     SSL_CTX_use_PrivateKey(ctx, key);

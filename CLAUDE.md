@@ -7,17 +7,28 @@ JavaScript as its specification).
 
 ## What this is
 
-A virtual modem server modelled on tcpser: modem ports (virtual Hayes modems,
-driven by `sm_hayes` from libsynthmodem) joined per call to lines (telnet,
-SIP, sound card, another instance, another port). See README's status table
-for which steps exist.
+A virtual modem server modelled on tcpser, built around **two sides** of a
+phone call, joined by an **exchange** (`exchange.c`):
+
+- **Call side**: what dials. Modem ports (full Hayes modems, `sm_hayes`, with
+  a DTE: console, serial, pty, TCP) and network callers (a bridge with a
+  calling modem).
+- **Answer side**: what a number reaches. Services as pools of answering
+  modems (echo, the telnet gateway), modem ports by name, hunt groups.
+- The exchange makes one `sm2_call` per dial, joining a caller `sm2_end` to
+  an answerer `sm2_end` (`call.h`), and steps every call from one 20 ms
+  ticker. **Many calls at once is the architecture**, not a feature: nothing
+  may assume one call, one port or one gateway.
+
+See README's status table for which steps exist.
 
 **Audio first.** Every call is modem audio: the port's modem always trains
 against a modem signal. TCP services (telnet out, network callers) sit behind
-a far-end gateway modem (`far.c`), so those calls emulate two modems; SIP, a
+an emulated modem in a bridge (`bridge.c`, `far.c`), so those calls emulate
+two modems; SIP, a
 sound card or another instance carry audio to a real or remote modem, so
 they emulate one. Byte-stream bypass (the library's data calls) is an opt-in
-per-port setting, never the default. Being able to listen to the call
+setting on a port or listener (a data call), never the default. Being able to listen to the call
 matters as much as the call.
 
 ## Rules for the server (`src/`, `tests/`)
@@ -38,24 +49,41 @@ matters as much as the call.
   `Copyright (C) 2026 Joseph Quinn`.
 - **Comments** say why, in a line or two.
 - Do not put AI model names or identifiers in code, comments, commits or docs.
-- New lines implement `sm2_line_ops` (line.h); new DTE sides call
-  `sm2_port_set_dte` and `sm2_port_from_dte` (port.h).
+- **Extension points.** A new answerer or line is an `sm2_end` with its
+  `sm2_end_ops` (audio `tx`/`rx`, or `data`/`room` for data calls; `ring`,
+  `answered`, `ended`), offered by the exchange (a service pool, or
+  `sm2_exchange_add_port`). Anything that watches a call (speaker, WAV
+  recording, line noise, a meter) is an `sm2_tap` added with
+  `sm2_call_add_tap` or an exchange `on_call` hook. New DTE sides call
+  `sm2_port_set_dte` and `sm2_port_from_dte` and read no more than
+  `sm2_port_dte_room` (port.h).
+- **Notifications come from the tick.** Ring, answered and ended reach an
+  end from the exchange's tick, never from inside another end's callback, and
+  calls are freed only once both ends have been told.
+- **Hayes behaviour belongs in the library** (`libsynthmodem/src/hayes.c`):
+  AT commands, S-registers, profiles. The server only applies what the
+  library decides (`sm_hayes_flow`, `sm_hayes_speaker`, profile text).
 
 ## Build and test
 
 ```
 cmake -S . -B build && cmake --build build -j && ctest --test-dir build --output-on-failure
 cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake && cmake --build build-win
+cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake   # tests run under qemu-arm
 cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=address,undefined"
 make -C libsynthmodem check        # the library's own suite, after any change in libsynthmodem/
 ```
 
 `tests/harness.h` drives a port with a captured DTE in virtual time;
-`tests/test_echo.c` and `tests/test_net.c` show whole calls with it. New lines
+`tests/test_echo.c` and `tests/test_net.c` show whole calls with it, and
+`tests/test_exchange.c` several calls at once, hunt groups, taps and
+profiles. New lines
 and DTE sides should get a test like them. A TCP connect takes a loop hold
 (`sm2_loop_hold`) so virtual time waits for the network.
 
 CI (`.github/workflows/ci.yml`) runs on pushes to main and on pull requests:
-Linux GCC and Clang with tests, the library's `make check`, Windows MSVC with
-tests, and a MinGW cross-build. The MSVC job is the only place the Windows
+Linux GCC and Clang with tests, 64-bit ARM on an ARM runner and 32-bit ARM
+under QEMU (both on Ubuntu 22.04, so the binaries run on Raspberry Pi OS
+Bookworm), the library's `make check`, Windows MSVC with tests, and a MinGW
+cross-build. The MSVC job is the only place the Windows
 code runs.

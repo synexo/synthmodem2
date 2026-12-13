@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Joseph Quinn
+#
+# synthmodem2 as a service, for a headless box such as a Raspberry Pi acting
+# as an external modem.  To install:
+#
+#   sudo install -m 755 synthmodem2 /usr/local/bin/
+#   sudo useradd --system --no-create-home --groups dialout synthmodem2
+#   sudo install -d /etc/synthmodem2
+#   sudo install -m 644 external-modem.ini /etc/synthmodem2/synthmodem2.ini
+#   sudo install -m 644 synthmodem2.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now synthmodem2
+#   journalctl -u synthmodem2 -f          # the log
+#
+# Saved modem profiles (a port's "profile" setting, AT&W) are kept under
+# /var/lib/synthmodem2, the working directory.  The dialout group lets the
+# service open serial ports.  If the USB-serial adapter is unplugged the
+# server stops, and systemd starts it again a few seconds later.
+[Unit]
+Description=synthmodem2 virtual modem server
+Documentation=https://github.com/synexo/synthmodem2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/synthmodem2 -c /etc/synthmodem2/synthmodem2.ini
+User=synthmodem2
+Group=synthmodem2
+SupplementaryGroups=dialout
+StateDirectory=synthmodem2
+WorkingDirectory=/var/lib/synthmodem2
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/synthmodem2
+
+[Install]
+WantedBy=multi-user.target

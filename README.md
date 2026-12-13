@@ -71,7 +71,7 @@ Built in steps, one pull request each:
 | 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | done |
 | 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | done |
 | 11 | Dialling out over TLS and SSH: the gateway modem's data to a telnet BBS over TLS, or an SSH login with a terminal | done |
-| 12 | A load benchmark: how many calls at once one CPU core carries, for each modulation | this step |
+| 12 | A load benchmark: how many calls at once one CPU core carries, for each modulation | done |
 
 DOS builds of the server are not planned for now; the library itself still
 builds for DOS (see its README).

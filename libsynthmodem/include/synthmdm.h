@@ -213,6 +213,9 @@ typedef struct {
      * offered again (sm_hayes_dte_room() and CTS fall as the queue fills).
      * Do not hang up from inside it. */
     sm_i32 (*to_line)(void *ctx, const sm_u8 *data, sm_i32 n);
+    /* Optional: AT&W or AT&Y changed the stored profiles; read them with
+     * sm_hayes_profile_get() to keep them for the next run. */
+    void (*profile_saved)(void *ctx);
 } sm_hayes_io;
 
 sm_hayes *sm_hayes_new(const sm_hayes_io *io, void *ctx);
@@ -256,6 +259,21 @@ sm_modem *sm_hayes_modem(sm_hayes *h);          /* NULL when no call */
 /* The DTE's view of circuit 109 (DCD; &C) and 125 (RI). */
 int       sm_hayes_dcd(const sm_hayes *h);
 int       sm_hayes_ri(const sm_hayes *h);
+/* The speaker settings, for an application that plays the call's audio:
+ * M0 off, M1 on until carrier, M2 always, M3 on after dialling until
+ * carrier; L0 to L3 quiet to loud. */
+void      sm_hayes_speaker(const sm_hayes *h, int *mode, int *level);
+/* Profiles.  Two stored profiles (AT&W0/&W1, ATZ0/Z1) and the one AT&Y picks
+ * for power-on, which a plain ATZ loads.  A profile travels as AT command text that rebuilds it from
+ * factory settings.  which: 0 or 1 a stored profile, -1 (get only) the active
+ * one.  Both return 0, or -1 if len is too small or the text is not valid. */
+#define SM_HAYES_PROFILE_MAX 512
+int       sm_hayes_profile_get(const sm_hayes *h, int which, char *buf, int len);
+int       sm_hayes_profile_set(sm_hayes *h, int which, const char *text);
+int       sm_hayes_power_on(const sm_hayes *h);
+void      sm_hayes_set_power_on(sm_hayes *h, int which);
+/* Hang up if off hook and load the power-on profile, as at power-on. */
+void      sm_hayes_reset(sm_hayes *h);
 
 const char *sm_version(void);
 

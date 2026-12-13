@@ -6,7 +6,7 @@
  *
  *   ; comment            # comment too
  *   [general]
- *   log = info
+ *   log = info           ; a ';' or '#' after a blank ends the line
  *   [port console]       a section's name may have a second word
  *   dte = stdio
  *   [phonebook]

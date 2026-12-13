@@ -140,6 +140,18 @@ static char *trim(char *s)
     return s;
 }
 
+/* Cut a comment off the end of a line: a ';' or '#' after a blank.  One with
+   no blank before it is part of the value, as in "password = a;b". */
+static void uncomment(char *s)
+{
+    char *q;
+    for (q = s; *q; q++)
+        if ((*q == ';' || *q == '#') && q > s && (q[-1] == ' ' || q[-1] == '\t')) {
+            *q = 0;
+            return;
+        }
+}
+
 /* Collapse runs of blanks in a section name to one space: "[port  a]" is "port a". */
 static void squeeze(char *s)
 {
@@ -176,6 +188,8 @@ int sm2_cfg_load_string(sm2_cfg *c, const char *text, const char *name, char *er
 
         s = trim(line);
         if (!*s || *s == ';' || *s == '#') continue;
+        uncomment(s);
+        s = trim(s);
         if (*s == '[') {
             char *close = strchr(s, ']');
             if (!close || close[1]) {

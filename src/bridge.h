@@ -26,9 +26,11 @@
 #include "ppp.h"
 
 sm2_end *sm2_bridge_echo(int *count);
-/* NULL (err says why) if the host name does not resolve. */
+/* NULL (err says why) if the host name does not resolve.  sec: TLS or SSH
+ * under the connection, or NULL for plain TCP. */
 sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int telnet,
-                            const char *term, int *count, char *err, int errlen);
+                            const sm2_conn_secure *sec, const char *term, int *count,
+                            char *err, int errlen);
 /* slip: SLIP rather than PPP. */
 sm2_end *sm2_bridge_ppp(sm2_loop *loop, int slip, const sm2_ppp_cfg *cfg, int *count);
 /* Takes ownership of conn.  The exchange dials for it next. */

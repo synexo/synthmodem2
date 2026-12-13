@@ -17,7 +17,8 @@ struct sm2_phonebook {
     int n;
 };
 
-static const char *const KIND[] = { "none", "echo", "telnet", "tcp", "sip", "peer", "port", "hunt", "ppp", "slip" };
+static const char *const KIND[] = { "none", "echo", "telnet", "tcp", "sip", "peer", "port", "hunt", "ppp", "slip",
+                                    "telnets", "tls", "ssh" };
 
 const char *sm2_target_kind_name(sm2_target_kind k)
 {
@@ -92,6 +93,27 @@ static int prefix(const char *s, const char *p)
     return 1;
 }
 
+/* ssh:[user[:password]@]host[:port] */
+static int ssh_target(const char *s, sm2_target *t, char *err, int errlen)
+{
+    const char *at = strrchr(s, '@');
+    if (at) {
+        const char *colon = memchr(s, ':', (size_t)(at - s));
+        size_t ul = colon ? (size_t)(colon - s) : (size_t)(at - s);
+        if (ul == 0 || ul >= sizeof t->user) { snprintf(err, (size_t)errlen, "bad user in an ssh target"); return -1; }
+        memcpy(t->user, s, ul);
+        t->user[ul] = 0;
+        if (colon) {
+            size_t pl = (size_t)(at - colon - 1);
+            if (pl >= sizeof t->password) { snprintf(err, (size_t)errlen, "password too long in an ssh target"); return -1; }
+            memcpy(t->password, colon + 1, pl);
+            t->password[pl] = 0;
+        }
+        s = at + 1;
+    }
+    return host_port(s, 22, t, err, errlen);
+}
+
 int sm2_target_parse(const char *s, sm2_target *t, char *err, int errlen)
 {
     memset(t, 0, sizeof *t);
@@ -103,6 +125,9 @@ int sm2_target_parse(const char *s, sm2_target *t, char *err, int errlen)
     if (sm2_strcaseeq(s, "slip")) { t->kind = SM2_T_SLIP; return 0; }
     if (prefix(s, "telnet:")) { t->kind = SM2_T_TELNET; return host_port(s + 7, 23, t, err, errlen); }
     if (prefix(s, "tcp:"))    { t->kind = SM2_T_TCP;    return host_port(s + 4, 0, t, err, errlen); }
+    if (prefix(s, "telnets:")) { t->kind = SM2_T_TELNETS; return host_port(s + 8, 992, t, err, errlen); }
+    if (prefix(s, "tls:"))    { t->kind = SM2_T_TLS;    return host_port(s + 4, 0, t, err, errlen); }
+    if (prefix(s, "ssh:"))    { t->kind = SM2_T_SSH;    return ssh_target(s + 4, t, err, errlen); }
     if (prefix(s, "peer:"))   { t->kind = SM2_T_PEER;   return host_port(s + 5, 6400, t, err, errlen); }
     if (prefix(s, "sip:")) {
         t->kind = SM2_T_SIP;
@@ -136,8 +161,12 @@ void sm2_target_format(const sm2_target *t, char *buf, int len)
 {
     const char *k = sm2_target_kind_name(t->kind);
     switch (t->kind) {
-    case SM2_T_TELNET: case SM2_T_TCP: case SM2_T_PEER:
+    case SM2_T_TELNET: case SM2_T_TCP: case SM2_T_PEER: case SM2_T_TELNETS: case SM2_T_TLS:
         snprintf(buf, (size_t)len, strchr(t->host, ':') ? "%s:[%s]:%d" : "%s:%s:%d", k, t->host, t->port);
+        break;
+    case SM2_T_SSH:            /* never the password */
+        snprintf(buf, (size_t)len, strchr(t->host, ':') ? "ssh:%s%s[%s]:%d" : "ssh:%s%s%s:%d",
+                 t->user, t->user[0] ? "@" : "", t->host, t->port);
         break;
     case SM2_T_SIP:  snprintf(buf, (size_t)len, "sip:%s", t->host); break;
     case SM2_T_PORT: case SM2_T_HUNT:

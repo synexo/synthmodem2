@@ -23,10 +23,12 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
+      - name: Install OpenSSL and libssh (TLS and SSH out)
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libssh-dev
       - name: Configure
         run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }}
       - name: Build
-        run: cmake --build build -j4
+        run: cmake --build build -j4 && ./build/synthmodem2 --version
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
@@ -37,10 +39,12 @@ jobs:
     runs-on: ubuntu-22.04-arm
     steps:
       - uses: actions/checkout@v4
+      - name: Install OpenSSL and libssh (TLS and SSH out)
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libssh-dev
       - name: Configure
         run: cmake -S . -B build
       - name: Build
-        run: cmake --build build -j4
+        run: cmake --build build -j4 && ./build/synthmodem2 --version
       - name: Test
         run: ctest --test-dir build --output-on-failure
       - uses: actions/upload-artifact@v4
@@ -88,7 +92,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build
       - name: Build
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release; ./build/Release/synthmodem2.exe --version
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
       - uses: actions/upload-artifact@v4

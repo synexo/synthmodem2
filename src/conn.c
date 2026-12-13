@@ -10,6 +10,7 @@
 #include "conn.h"
 #include "log.h"
 #include "net.h"
+#include "secure.h"
 
 #define OUTCAP 65536
 
@@ -27,6 +28,14 @@ struct sm2_conn {
     int connecting, open, paused, lingering, watching_w;
     int half, shut;                   /* shutdown_write asked for, and done */
     int depth, dead;                  /* freed inside a callback: wait until it returns */
+    /* TLS or SSH under the payload, once TCP has connected */
+    sm2_conn_secure secure;
+    sm2_sec_cfg sec_cfg;
+    char host[256], user[64], password[128], sterm[32];
+    int port;
+    sm2_sec *sec;
+    int handshaking;
+    int sec_held;                     /* a hold on virtual time while it logs in */
     unsigned char out[OUTCAP];
     int oh, ol;                       /* ring buffer head and length */
     /* telnet */
@@ -39,10 +48,14 @@ struct sm2_conn {
 static void destroy(sm2_conn *c)
 {
     if (c->s != SM2_BAD_SOCK) {
+        int gone = 0;
         sm2_loop_unwatch(c->loop, c->s);
-        sm2_sock_close(c->s);
+        if (c->sec) gone = c->sec->ops->close(c->sec);
+        if (!gone) sm2_sock_close(c->s);
     }
+    memset(c->password, 0, sizeof c->password);
     if (c->connecting) sm2_loop_hold(c->loop, -1);
+    if (c->sec_held) sm2_loop_hold(c->loop, -1);
     free(c);
 }
 
@@ -58,24 +71,40 @@ static int leave(sm2_conn *c)
 
 static void on_writable(void *ctx, sm2_sock s);
 
+static int x_write(sm2_conn *c, const unsigned char *d, int n)
+{
+    int r;
+    if (!c->sec) {
+        r = sm2_sock_write(c->s, d, n);
+        if (r < 0 && sm2_sock_would_block()) return 0;
+        return r <= 0 ? -1 : r;
+    }
+    return c->sec->ops->write(c->sec, d, n);
+}
+
+static int x_wants_write(sm2_conn *c)
+{
+    return c->sec && c->open && c->sec->ops->wants_write(c->sec);
+}
+
 static void flush(sm2_conn *c)
 {
     while (c->ol > 0 && c->open) {
         int chunk = c->ol < OUTCAP - c->oh ? c->ol : OUTCAP - c->oh;
-        int n = sm2_sock_write(c->s, c->out + c->oh, chunk);
-        if (n < 0 && sm2_sock_would_block()) break;
-        if (n <= 0) { c->ol = 0; break; }        /* the read side reports the close */
+        int n = x_write(c, c->out + c->oh, chunk);
+        if (n == 0) break;
+        if (n < 0) { c->ol = 0; break; }         /* the read side reports the close */
         c->oh = (c->oh + n) % OUTCAP;
         c->ol -= n;
     }
-    if (c->ol > 0 && c->open && !c->watching_w) {
+    if ((c->ol > 0 || x_wants_write(c)) && c->open && !c->watching_w) {
         sm2_loop_watch_write(c->loop, c->s, on_writable, c);
         c->watching_w = 1;
-    } else if ((c->ol == 0 || !c->open) && c->watching_w) {
+    } else if (((c->ol == 0 && !x_wants_write(c)) || !c->open) && c->watching_w) {
         sm2_loop_unwatch_write(c->loop, c->s);
         c->watching_w = 0;
     }
-    if (c->half && !c->shut && c->ol == 0 && c->open) {
+    if (c->half && !c->shut && c->ol == 0 && c->open && !c->sec) {
         sm2_sock_shutdown_write(c->s);
         c->shut = 1;
     }
@@ -98,14 +127,9 @@ static void put3(sm2_conn *c, int a, int b, int o)
     put(c, x, 3);
 }
 
-static void on_writable(void *ctx, sm2_sock s)
-{
-    sm2_conn *c = (sm2_conn *)ctx;
-    (void)s;
-    enter(c);
-    flush(c);
-    leave(c);
-}
+static void step_handshake(sm2_conn *c);
+static void drain(sm2_conn *c);
+
 
 int sm2_conn_room(const sm2_conn *c) { return (OUTCAP - c->ol) / 2; }
 
@@ -241,26 +265,66 @@ static int telnet_in(sm2_conn *c, unsigned char *buf, int n)
 
 /* ---- input ---- */
 
+/* >0 bytes, 0 closed, -1 nothing now */
+static int x_read(sm2_conn *c, unsigned char *buf, int n)
+{
+    int r;
+    if (c->sec) return c->sec->ops->read(c->sec, buf, n);
+    r = sm2_sock_read(c->s, buf, n);
+    if (r < 0 && sm2_sock_would_block()) return -1;
+    return r < 0 ? 0 : r;
+}
+
+/* Read what there is.  A plain socket is read once per wakeup; a secure one
+ * until it has nothing, since it may hold decrypted bytes the socket no
+ * longer shows. */
+static void drain(sm2_conn *c)
+{
+    unsigned char buf[4096];
+    int n, rounds = 0;
+    enter(c);
+    while (c->open && !c->dead && !(c->paused && rounds) && rounds < 64) {
+        rounds++;
+        n = x_read(c, buf, sizeof buf);
+        if (n < 0) break;
+        if (n == 0) {
+            LOGD("net", "%s closed", c->peer);
+            c->open = 0;
+            sm2_loop_unwatch(c->loop, c->s);
+            c->watching_w = 0;
+            if (c->sink.closed) c->sink.closed(c->sink.ctx);
+            break;
+        }
+        if (c->mode != SM2_CONN_RAW) n = telnet_in(c, buf, n);
+        if (n > 0 && c->sink.data && !c->dead) c->sink.data(c->sink.ctx, buf, n);
+        if (!c->sec) break;
+    }
+    if (!c->dead) {
+        flush(c);                                      /* negotiation replies */
+        if (c->sec) {
+            int b = c->open && c->sec->ops->busy(c->sec);
+            if (b != c->sec_held) { sm2_loop_hold(c->loop, b ? 1 : -1); c->sec_held = b; }
+        }
+    }
+    leave(c);
+}
+
 static void on_readable(void *ctx, sm2_sock s)
 {
     sm2_conn *c = (sm2_conn *)ctx;
-    unsigned char buf[4096];
-    int n = sm2_sock_read(s, buf, sizeof buf);
+    (void)s;
+    if (c->handshaking) { step_handshake(c); return; }
+    drain(c);
+}
 
-    if (n < 0 && sm2_sock_would_block()) return;
+static void on_writable(void *ctx, sm2_sock s)
+{
+    sm2_conn *c = (sm2_conn *)ctx;
+    (void)s;
+    if (c->handshaking) { step_handshake(c); return; }
     enter(c);
-    if (n <= 0) {
-        LOGD("net", "%s closed", c->peer);
-        c->open = 0;
-        sm2_loop_unwatch(c->loop, c->s);
-        c->watching_w = 0;
-        if (c->sink.closed) c->sink.closed(c->sink.ctx);
-        leave(c);
-        return;
-    }
-    if (c->mode != SM2_CONN_RAW) n = telnet_in(c, buf, n);
-    if (n > 0 && c->sink.data && !c->dead) c->sink.data(c->sink.ctx, buf, n);
-    if (!c->dead) flush(c);                            /* negotiation replies */
+    flush(c);
+    if (!c->dead && c->sec && c->sec->ops->pending(c->sec)) drain(c);
     leave(c);
 }
 
@@ -278,7 +342,17 @@ void sm2_conn_pause(sm2_conn *c, int paused)
         /* keep a pending write watch, drop the read side */
         sm2_loop_watch(c->loop, c->s, NULL, NULL);
         if (!c->watching_w) sm2_loop_unwatch(c->loop, c->s);
-    } else start_reading(c);
+    } else {
+        start_reading(c);
+        sm2_conn_poll(c);
+    }
+}
+
+void sm2_conn_poll(sm2_conn *c)
+{
+    if (c && c->sec && c->open && !c->paused && !c->handshaking && !c->dead &&
+        c->sec->ops->pending(c->sec))
+        drain(c);
 }
 
 /* ---- connect ---- */
@@ -296,6 +370,24 @@ static void on_connect(void *ctx, sm2_sock s)
     if (sm2_tcp_connect_result(c->s, &refused, why, sizeof why)) {
         LOGI("net", "%s: %s", c->peer, why);
         if (c->sink.failed) c->sink.failed(c->sink.ctx, refused, why);
+    } else if (c->secure.kind != SM2_SEC_NONE) {
+        LOGD("net", "%s connected; starting %s", c->peer, c->secure.kind == SM2_SEC_TLS ? "TLS" : "SSH");
+        if (c->secure.kind == SM2_SEC_TLS)
+            c->sec = sm2_tls_client(c->s, c->host, &c->sec_cfg, c->peer, why, sizeof why);
+        else
+            c->sec = sm2_ssh_client(c->s, c->host, c->port, c->user, c->password, c->sterm,
+                                    &c->sec_cfg, c->peer, why, sizeof why);
+        memset(c->password, 0, sizeof c->password);
+        if (!c->sec) {
+            LOGI("net", "%s: %s", c->peer, why);
+            if (c->sink.failed) c->sink.failed(c->sink.ctx, 0, why);
+        } else {
+            c->handshaking = 1;
+            c->connecting = 1;              /* hold virtual time until it is done */
+            sm2_loop_hold(c->loop, 1);
+            sm2_loop_watch(c->loop, c->s, on_readable, c);
+            step_handshake(c);
+        }
     } else {
         LOGD("net", "%s connected", c->peer);
         c->open = 1;
@@ -303,6 +395,38 @@ static void on_connect(void *ctx, sm2_sock s)
         if (c->sink.connected) c->sink.connected(c->sink.ctx);
         if (!c->dead) flush(c);
     }
+    leave(c);
+}
+
+static void step_handshake(sm2_conn *c)
+{
+    char why[400];
+    int r;
+    enter(c);
+    r = c->sec->ops->handshake(c->sec, why, sizeof why);
+    if (r == 0) {
+        int w = c->sec->ops->wants_write(c->sec);
+        if (w && !c->watching_w) { sm2_loop_watch_write(c->loop, c->s, on_writable, c); c->watching_w = 1; }
+        else if (!w && c->watching_w) { sm2_loop_unwatch_write(c->loop, c->s); c->watching_w = 0; }
+        leave(c);
+        return;
+    }
+    c->handshaking = 0;
+    c->connecting = 0;
+    sm2_loop_hold(c->loop, -1);
+    if (c->watching_w) { sm2_loop_unwatch_write(c->loop, c->s); c->watching_w = 0; }
+    if (r < 0) {
+        LOGI("net", "%s: %s", c->peer, why);
+        sm2_loop_unwatch(c->loop, c->s);
+        if (c->sink.failed) c->sink.failed(c->sink.ctx, 0, why);
+        leave(c);
+        return;
+    }
+    LOGD("net", "%s secure", c->peer);
+    c->open = 1;
+    if (c->paused) sm2_loop_watch(c->loop, c->s, NULL, NULL);
+    if (c->sink.connected) c->sink.connected(c->sink.ctx);
+    if (!c->dead) drain(c);
     leave(c);
 }
 
@@ -321,11 +445,38 @@ static sm2_conn *alloc(sm2_loop *l, int mode, const sm2_conn_sink *sink)
 sm2_conn *sm2_conn_connect(sm2_loop *l, const char *host, int port, int mode,
                            const sm2_conn_sink *sink, char *err, int errlen)
 {
+    return sm2_conn_connect_secure(l, host, port, mode, NULL, sink, err, errlen);
+}
+
+sm2_conn *sm2_conn_connect_secure(sm2_loop *l, const char *host, int port, int mode,
+                                  const sm2_conn_secure *sec, const sm2_conn_sink *sink,
+                                  char *err, int errlen)
+{
     sm2_conn *c;
-    sm2_sock s = sm2_tcp_connect_start(host, port, err, errlen);
+    sm2_sock s;
+    if (sec && sec->kind == SM2_SEC_TLS && !sm2_tls_available()) {
+        snprintf(err, (size_t)errlen, "this build of synthmodem2 has no TLS (built without OpenSSL)");
+        return NULL;
+    }
+    if (sec && sec->kind == SM2_SEC_SSH && !sm2_ssh_available()) {
+        snprintf(err, (size_t)errlen, "this build of synthmodem2 has no SSH (built without libssh)");
+        return NULL;
+    }
+    s = sm2_tcp_connect_start(host, port, err, errlen);
     if (s == SM2_BAD_SOCK) return NULL;
     c = alloc(l, mode, sink);
     c->s = s;
+    c->port = port;
+    snprintf(c->host, sizeof c->host, "%s", host);
+    if (sec && sec->kind != SM2_SEC_NONE) {
+        c->secure = *sec;
+        c->secure.cfg = NULL; c->secure.user = c->secure.password = c->secure.term = NULL;
+        if (sec->cfg) c->sec_cfg = *sec->cfg;
+        else sm2_sec_cfg_default(&c->sec_cfg);
+        snprintf(c->user, sizeof c->user, "%s", sec->user ? sec->user : "");
+        snprintf(c->password, sizeof c->password, "%s", sec->password ? sec->password : "");
+        snprintf(c->sterm, sizeof c->sterm, "%s", sec->term ? sec->term : "");
+    }
     snprintf(c->peer, sizeof c->peer, strchr(host, ':') ? "[%s]:%d" : "%s:%d", host, port);
     c->connecting = 1;
     sm2_loop_hold(l, 1);

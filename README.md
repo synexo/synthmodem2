@@ -69,10 +69,11 @@ Built in steps, one pull request each:
 | 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | done |
 | 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | done |
 | 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | done |
-| 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | this step |
+| 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | done |
+| 11 | Dialling out over TLS and SSH: the gateway modem's data to a telnet BBS over TLS, or an SSH login with a terminal | this step |
 
-Close behind, each with its place in the design already: SSH and TLS out,
-and a load benchmark of calls per CPU. DOS builds of the server are not
+Close behind, with its place in the design already: a load benchmark of
+calls per CPU. DOS builds of the server are not
 planned for now; the library itself still builds for DOS (see its README).
 
 ## Building
@@ -100,6 +101,20 @@ and later.
 
 `-DSM2_AUDIO=OFF` builds without the sound device (and without
 third_party/miniaudio); recording still works.
+
+Dialling out over TLS needs OpenSSL (1.1.1 or later), and over SSH, libssh
+(0.9 or later). Both are found when you configure, and the build goes ahead
+without either; `synthmodem2 --version` says which it has. On Debian, Ubuntu
+and Raspberry Pi OS:
+
+```
+sudo apt install libssl-dev libssh-dev
+```
+
+On Windows, install them with [vcpkg](https://vcpkg.io)
+(`vcpkg install openssl libssh`) and configure with
+`-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
+`-DSM2_TLS=OFF` and `-DSM2_SSH=OFF` leave them out on purpose.
 
 ## Running
 
@@ -338,6 +353,56 @@ The speaker and recordings hear the impaired line, as the modems do.
 Without error correction (`AT+ES=1`) a hit shows up as garbage on the
 screen; with V.42 the damaged frame is sent again.
 
+### Dialling out over TLS and SSH
+
+The gateway modem can carry a call's data to a host over TLS or SSH as
+well as plain telnet. The modem side is the same: your terminal program
+dials, two modems train, and CONNECT comes once the host has taken the
+connection.
+
+```ini
+[phonebook]
+1 = telnets:bbs.example.com        ; telnet inside TLS, port 992
+2 = tls:bbs.example.com:6023       ; raw bytes inside TLS
+3 = ssh:bbs.example.com            ; asks "login as:" over the line
+4 = ssh:guest@bbs.example.com:2222 ; asks the password, if the host wants one
+5 = ssh:joe:secret@shell.example.com
+```
+
+Or dial one straight: `ATDT ssh:bbs.example.com`.
+
+**TLS** checks the host's certificate against the system's trusted
+authorities (on Windows, the Windows store), and that it is for the name
+dialled. Many BBSes use a certificate they made themselves: give it to
+`[tls] ca_file` (a PEM file) to trust just that one, or set `verify = no` to
+take any certificate, which still encrypts the line but no longer proves
+who is at the other end. A refused certificate gives NO CARRIER, with the
+reason in the log.
+
+**SSH** logs in the way a terminal program does, over the line once the
+modems connect: `login as:` if the number gives no user (or `[ssh] user`
+sets one), then the password, or the host's own questions, with three tries.
+What you type at the password prompt is not echoed. The host gets a terminal
+of the port's `term` type (or `[ssh] term`), 80 by 24. A password written in
+the phonebook is sent as is and never shown in the log, but keep the file
+private.
+
+A host's key is remembered in `[ssh] known_hosts` (`ssh_known_hosts` in the
+working directory) the first time; with `new_hosts = refuse` only hosts
+already in the file are called. If a known host's key changes, the call is
+refused and the caller is told why: remove the host's line from the file if
+the change is expected. Logging in with a key file is not supported yet.
+
+```ini
+[tls]
+verify = yes
+ca_file = mybbs.pem
+
+[ssh]
+known_hosts = /var/lib/synthmodem2/ssh_known_hosts
+new_hosts = accept
+```
+
 ### Two instances: peer lines
 
 Two synthmodem2 servers, on one machine or on two across a network, can
@@ -474,6 +539,8 @@ The answer side and the network:
 | `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
 | `[sip]` | `listen`, `public`, `rtp`, `target`, `calls`, `calls_per_source`, `jitter`; see [SIP](#sip-real-phone-numbers-and-atas) |
 | `[sip account NAME]` | `server`, `user`, `password`, `domain`, `proxy`, `register`, `expires` (default 600 s), `target` |
+| `[tls]` | `verify` (default `yes`), `ca_file`; see [TLS and SSH](#dialling-out-over-tls-and-ssh) |
+| `[ssh]` | `known_hosts` (default `ssh_known_hosts`), `new_hosts` (`accept` or `refuse`), `user`, `term` |
 | `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`); `loss`, `noise`, `band`, `echo`, `echo_delay`, `hits`: see [a worse line](#a-worse-line-noise-loss-echo-and-hits) |
 | `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
 | `[record]` | `dir`: record every audio call to WAV files here |
@@ -487,6 +554,9 @@ Phonebook targets:
 | `echo` | a modem from the echo pool that answers and echoes |
 | `telnet:host[:port]` | a telnet host through a gateway modem (port 23 by default) |
 | `tcp:host:port` | a raw TCP socket through a gateway modem |
+| `telnets:host[:port]` | a telnet host over TLS (port 992 by default) |
+| `tls:host:port` | a raw TCP socket over TLS |
+| `ssh:[user[:password]@]host[:port]` | an SSH login with a terminal (port 22 by default) |
 | `port:name` | another modem port on this server |
 | `hunt:name` | the first free port of a hunt group |
 | `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
@@ -612,6 +682,7 @@ src/                 the server
   tones.c            dial tone, DTMF, ring-back and busy
   record.c           recording calls to WAV
   conn.c, net.c      TCP connections, with telnet; sockets and name lookup
+  tls.c, ssh.c       TLS and SSH under a connection (secure.h), each optional
   dte.h, dte_*.c     DTE sides: the console; serial, pty and TCP
   config.c           the INI file
   phonebook.c        numbers and targets

@@ -16,6 +16,7 @@
 #include "loop.h"
 #include "net.h"
 #include "phonebook.h"
+#include "plat.h"
 #include "port.h"
 #include "test.h"
 #include "harness.h"
@@ -614,12 +615,14 @@ int main(void)
     int i;
 
     sm2_log_init(getenv("V") ? SM_LOG_DEBUG : SM_LOG_WARN);
+    sm2_plat_init();
     for (i = 0; i < 256; i++) {
         unsigned v = (unsigned)i;
         int k;
         for (k = 0; k < 8; k++) v = v & 1 ? (v >> 1) ^ 0x8408 : v >> 1;
         fcstab[i] = v;
     }
+    sm2_plat_init();
     loop = sm2_loop_new(1);
     host_start(loop);
     sm2_loop_add_ticker(loop, 20, line_tick, NULL);

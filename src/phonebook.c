@@ -114,6 +114,13 @@ int sm2_target_parse(const char *s, sm2_target *t, char *err, int errlen)
         strcpy(t->name, s + 5);
         return 0;
     }
+    if (prefix(s, "sound:")) {                /* a sound line answers as a port does */
+        t->kind = SM2_T_PORT;
+        if (!s[6] || strlen(s) >= sizeof t->name) { snprintf(err, (size_t)errlen, "bad name \"%s\"", s); return -1; }
+        memcpy(t->name, "sound:", 6);
+        strcpy(t->name + 6, s + 6);
+        return 0;
+    }
     /* tcpser style: host:port, or a host name with a dot in it */
     if (strchr(s, ':') || strchr(s, '.') || *s == '[') {
         t->kind = SM2_T_TELNET;
@@ -131,7 +138,10 @@ void sm2_target_format(const sm2_target *t, char *buf, int len)
         snprintf(buf, (size_t)len, strchr(t->host, ':') ? "%s:[%s]:%d" : "%s:%s:%d", k, t->host, t->port);
         break;
     case SM2_T_SIP:  snprintf(buf, (size_t)len, "sip:%s", t->host); break;
-    case SM2_T_PORT: case SM2_T_HUNT: snprintf(buf, (size_t)len, "%s:%s", k, t->name); break;
+    case SM2_T_PORT: case SM2_T_HUNT:
+        if (t->kind == SM2_T_PORT && !strncmp(t->name, "sound:", 6)) snprintf(buf, (size_t)len, "%s", t->name);
+        else snprintf(buf, (size_t)len, "%s:%s", k, t->name);
+        break;
     default:         snprintf(buf, (size_t)len, "%s", k); break;
     }
 }

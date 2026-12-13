@@ -36,7 +36,7 @@ static void on_event(void *ctx, const sm_modem_event *e)
     }
 }
 
-void sm2_far_init(sm2_far *f, sm_role role, const char *tag, const sm2_far_sink *sink)
+void sm2_far_init(sm2_far *f, sm_role role, int analog, const char *tag, const sm2_far_sink *sink)
 {
     static const sm_protocol ALL[] = { SM_V90, SM_V34, SM_V32BIS, SM_V32, SM_V22BIS, SM_V22, SM_V21, SM_BELL103, SM_V23 };
     sm_protocol list[sizeof ALL / sizeof ALL[0]];
@@ -47,7 +47,7 @@ void sm2_far_init(sm2_far *f, sm_role role, const char *tag, const sm2_far_sink 
     f->tag = tag;
     if (sink) f->sink = *sink;
     for (i = 0; i < (int)(sizeof ALL / sizeof ALL[0]); i++)
-        if (sm_protocol_available(ALL[i])) list[n++] = ALL[i];
+        if (sm_protocol_available(ALL[i]) && !(analog && ALL[i] == SM_V90)) list[n++] = ALL[i];
     sm_config_default(&cfg, SM_V34);
     sm_config_set_list(&cfg, list, n);     /* meet whatever the port's modem asks for */
     f->m = sm_modem_new(role, &cfg, on_event, f);

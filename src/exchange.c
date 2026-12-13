@@ -297,7 +297,11 @@ static int check(sm2_exchange *x, const char *number, sm2_target *t, char *err, 
     if (sm2_phonebook_lookup(x->pb, number, t, err, errlen)) return -1;
     switch (t->kind) {
     case SM2_T_PORT:
-        if (!find_port(x, t->name)) { snprintf(err, (size_t)errlen, "no port is named %s", t->name); return -1; }
+        if (!find_port(x, t->name)) {
+            snprintf(err, (size_t)errlen, strncmp(t->name, "sound:", 6) ? "no port is named %s" : "no sound line is named %s",
+                     strncmp(t->name, "sound:", 6) ? t->name : t->name + 6);
+            return -1;
+        }
         break;
     case SM2_T_HUNT:
         if (!find_hunt(x, t->name)) { snprintf(err, (size_t)errlen, "no hunt group is named %s", t->name); return -1; }

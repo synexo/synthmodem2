@@ -45,6 +45,7 @@ add_library(sm2core STATIC
   src/bridge.c
   src/config.c
   src/conn.c
+  src/dtmf.c
   src/dte_dev.c
   src/dte_stdio.c
   src/exchange.c
@@ -60,8 +61,10 @@ add_library(sm2core STATIC
   src/plat.c
   src/port.c
   src/record.c
+  src/resamp.c
   src/sip.c
   src/sipmsg.c
+  src/sound.c
   src/speaker.c
   src/tones.c)
 target_include_directories(sm2core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -119,7 +122,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte exchange listen peer jbuf sip)
+  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)

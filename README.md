@@ -41,8 +41,9 @@ audio and makes a plain data call, as tcpser does.
   virtual COM (SyncTERM)   >-- port ---| calls at |--audio--<   modem ports, hunt groups
   TCP (DOSBox nullmodem)  /            |  once    |          \  another synthmodem2 (peer line)
   network callers        /  (modem)    +----------+           \  SIP: ATAs, real numbers
-  another synthmodem2   /                                         sound card            (later)
+  another synthmodem2   /                                         sound card: a real modem
   SIP callers          /
+  a modem on a sound card
                                             |
                                         phonebook
 ```
@@ -62,9 +63,9 @@ Built in steps, one pull request each:
 | 3 | Two sides joined by an exchange, many calls at once, service pools, hunt groups, listeners, stored profiles, a serial port as a real external modem (flow control, locked rate), ARM builds for a Raspberry Pi | done |
 | 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | done |
 | 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | done |
-| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | this step |
-| 7 | Sound card as the phone line | next |
-| 8 | PPP and SLIP for modems that dial in | |
+| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | done |
+| 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | this step |
+| 8 | PPP and SLIP for modems that dial in | next |
 
 Close behind, each with its place in the design already: caller ID, SSH and
 TLS out, line noise and other impairments, and a load benchmark of calls
@@ -121,7 +122,7 @@ synthmodem2 -c synthmodem2.ini     use a configuration file
 synthmodem2 --check -c FILE        check a configuration file and exit
 synthmodem2 -v                     more logging (-q for errors only)
 synthmodem2 --fast                 virtual time: calls run as fast as the CPU allows
-synthmodem2 --list-audio           list the sound devices the speaker can use
+synthmodem2 --list-audio           list the sound devices the speaker and sound lines can use
 ```
 
 ### Listening
@@ -403,6 +404,7 @@ The answer side and the network:
 | `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`) |
 | `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
 | `[record]` | `dir`: record every audio call to WAV files here |
+| `[sound NAME]` | `playback`, `capture`, `target`, `dialtone`, `gain_in`, `gain_out`, `hangup`, `latency`; see [sound card](#a-sound-card-as-the-phone-line) |
 
 Phonebook targets:
 
@@ -416,6 +418,48 @@ Phonebook targets:
 | `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
 | `sip:NUMBER@ACCOUNT` | a SIP call through an account |
 | `sip:user@host[:port]` | a SIP call straight to a host, such as an ATA (port 5060 by default) |
+| `sound:name` | the real modem on a sound line |
+
+### A sound card as the phone line
+
+A sound card can be a phone line for a real modem: the card's output goes
+to the modem's line and the modem's line comes back to the card's input,
+through a line simulator, a telephone hybrid or a phone line interface
+that presents a line with loop current. The modem then calls through
+synthmodem2 like any other caller, and numbers can ring it.
+
+```ini
+[sound card]
+;playback = default      ; output device: part of its name (--list-audio)
+;capture = default       ; input device
+;target = telnet:bbs.example.com   ; where the modem's calls go (default: the digits it dialled)
+;dialtone = yes          ; dial tone while the line is idle
+;gain_in = 0             ; dB, what the card hears
+;gain_out = 0            ; dB, what it plays
+;hangup = 10             ; seconds of quiet that end a call (0: never)
+;latency = 60            ; ms of audio held each way
+
+[phonebook]
+5551234 = echo
+7 = sound:card           ; a port's ATDT7 rings the modem on the card
+```
+
+While the line is idle it plays dial tone and listens for DTMF; two
+seconds after the last digit it dials, so `ATDT5551234` on the real modem
+reaches the echo, a BBS or anything the phonebook names. A call to
+`sound:NAME`, or to a hunt group with it in, picks the line up at once:
+the modem on it has to answer by itself, with `ATA` or `ATS0=1` and a line
+simulator that rings it. A line takes one call at a time; a second caller
+hears `BUSY`.
+
+The card's 8 kHz differs from ours by a few hundred parts per million. The
+line follows the card's clock with a slow tracking loop, and reads what it
+captures and writes what it plays through a 64-tap interpolator at that
+rate, so the delay each way stays steady and V.34 holds 33600 bps. A sound
+card is an analogue line: the modems synthmodem2 runs against it leave out
+V.90, as a real analogue line would. A line ends a call after `hangup`
+seconds of quiet once the modem was heard, so a modem that drops carrier
+without the far end noticing frees the line.
 
 Numbers in the phonebook may be written with punctuation (`555-1234`,
 `(555) 123-4567`); it is ignored when matching. A telnet host that refuses the
@@ -436,12 +480,13 @@ src/                 the server
   peer.c             peer lines: modem audio to and from another instance, with a jitter buffer
   sip.c              SIP lines: calls in and out, accounts and registration, RTP
   sipmsg.c, md5.c    SIP messages, SDP and digest authentication
-  jbuf.c             the playout buffer that follows the far end's clock
+  jbuf.c             the playout buffer that follows the far end's clock, and the interpolator
+  sound.c            a sound card as a phone line, with dtmf.c and resamp.c
   g711.c             mu-law and A-law
   port.c             a modem port: a Hayes modem and its DTE, as an end on the exchange
   far.c              the emulated modem inside a bridge
   speaker.c, audio.c the speaker: ATM and ATL, one mixer for every call
-  audio_ma.c         the sound device, through miniaudio (audio_none.c without it)
+  audio_ma.c         the sound devices, through miniaudio (audio_none.c without it)
   tones.c            dial tone, DTMF, ring-back and busy
   record.c           recording calls to WAV
   conn.c, net.c      TCP connections, with telnet; sockets and name lookup

@@ -67,11 +67,13 @@ static void far_lost(void *ctx, const char *why)
 static void start_far(bridge *b, sm_role role)
 {
     sm2_far_sink fs;
+    sm2_call *c = b->end.call;
+    sm2_end *other = !c ? NULL : sm2_call_caller(c) == &b->end ? sm2_call_answerer(c) : sm2_call_caller(c);
     fs.connected = NULL;
     fs.data = far_data;
     fs.lost = far_lost;
     fs.ctx = b;
-    sm2_far_init(&b->fm, role, b->tag, &fs);
+    sm2_far_init(&b->fm, role, other && other->analog, b->tag, &fs);
     b->far_on = 1;
 }
 

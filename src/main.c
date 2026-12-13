@@ -19,6 +19,7 @@
 #include "loop.h"
 #include "phonebook.h"
 #include "port.h"
+#include "sound.h"
 #include "record.h"
 #include "speaker.h"
 #include "version.h"
@@ -36,7 +37,7 @@ static void usage(FILE *f)
         "  -q, --quiet         errors only\n"
         "      --fast          virtual time: calls run as fast as the CPU allows\n"
         "      --check         read the configuration, say what would run, and exit\n"
-        "      --list-audio    list the sound devices [speaker] device can name\n"
+        "      --list-audio    list the sound devices the speaker and sound lines can name\n"
         "  -V, --version       print the version\n"
         "  -h, --help          this text\n"
         "\n"
@@ -56,7 +57,7 @@ static int is_port_section(const char *s) { return strncmp(s, "port ", 5) == 0 &
 int main(int argc, char **argv)
 {
     const char *cfgpath = NULL;
-    int verbose = 0, quiet = 0, fast = 0, check = 0, list_audio = 0, i, nports = 0, rc = 1, level;
+    int verbose = 0, quiet = 0, fast = 0, check = 0, list_audio = 0, i, nports = 0, nsounds = 0, rc = 1, level;
     char err[300];
     sm2_cfg *cfg;
     sm2_phonebook *pb = NULL;
@@ -64,6 +65,7 @@ int main(int argc, char **argv)
     sm2_speaker *speaker = NULL;
     sm2_recorder *recorder = NULL;
     sm2_port *ports[MAX_PORTS] = { 0 };
+    sm2_sound *sounds[MAX_PORTS] = { 0 };
     sm2_dte_stdio *console = NULL;
     sm2_dte *dtes[MAX_PORTS] = { 0 };
     int console_used = 0;
@@ -165,6 +167,22 @@ int main(int argc, char **argv)
         }
     }
 
+    for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
+        const char *sec = sm2_cfg_section(cfg, i);
+        if (strncmp(sec, "sound ", 6) || !sec[6]) continue;
+        if (nsounds == MAX_PORTS) { fprintf(stderr, "synthmodem2: too many sound lines\n"); goto done; }
+        if (check) {
+            printf("sound line %s: %s out, %s in, calls from it go to %s\n", sec + 6,
+                   sm2_cfg_get(cfg, sec, "playback", "default"), sm2_cfg_get(cfg, sec, "capture", "default"),
+                   sm2_cfg_get(cfg, sec, "target", "")[0] ? sm2_cfg_get(cfg, sec, "target", "") : "the digits dialled");
+            nsounds++;
+            continue;
+        }
+        sounds[nsounds] = sm2_sound_new(x, sec + 6, cfg, sec, err, sizeof err);
+        if (!sounds[nsounds]) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+        nsounds++;
+    }
+
     if (check) {
         printf("phonebook: %d entr%s\n", sm2_phonebook_size(pb), sm2_phonebook_size(pb) == 1 ? "y" : "ies");
         printf("configuration OK\n");
@@ -185,6 +203,7 @@ done:
     sm2_dte_stdio_free(console);
     for (i = 0; i < MAX_PORTS; i++) sm2_dte_free(dtes[i]);
     if (!check) for (i = 0; i < nports; i++) sm2_port_free(ports[i]);
+    if (!check) for (i = 0; i < nsounds; i++) sm2_sound_free(sounds[i]);
     sm2_exchange_free(x);      /* the last calls' taps go here, so the speaker and recorder after */
     sm2_speaker_free(speaker);
     sm2_recorder_free(recorder);

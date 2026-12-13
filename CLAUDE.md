@@ -75,6 +75,14 @@ matters as much as the call.
   is told how long since the last read when a packet lands, and its PI loop
   and sinc interpolator follow the far clock; while clocks agree it is
   bit-exact. Transmit is not resampled.
+- **Sound lines** (`sound.c`, with `dtmf.c`, `resamp.c`, the duplex device
+  in `audio_ma.c`) register with the exchange as answerers named
+  `sound:NAME`, like ports. The card's clock is read as "frames run so
+  far" extrapolated from its last callback; a second-order tracking loop
+  on that gives its rate, and capture is read and playback written through
+  `sm2_interp` at that rate. The fake card in `tests/test_sound.c` runs
+  its own modem on its own clock. An end with `analog` set makes bridges
+  leave V.90 out.
 - **Listening.** Taps and local sounds are mixed by the exchange's block
   number (`sm2_exchange_block`), not by `now`: the loop runs one ticker's
   catch-up in full before the next, so blocks of one moment can see
@@ -104,6 +112,7 @@ make -C libsynthmodem check        # the library's own suite, after any change i
 profiles, `tests/test_peer.c` two exchanges on one loop joined by a real peer line,
 `tests/test_sip.c` the same over SIP plus a hand-written caller and registrar,
 `tests/test_jbuf.c` the playout buffer against drifting clocks and jitter,
+`tests/test_sound.c` a sound line with a fake card 300 ppm fast and a modem on it,
 and `tests/test_listen.c` the speaker (a captured mixer, checked
 with Goertzel filters), tones and WAV recording. New lines
 and DTE sides should get a test like them. A TCP connect takes a loop hold

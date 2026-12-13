@@ -394,17 +394,22 @@ static int s_wants_write(sm2_sec *s)
 {
     ssh *h = (ssh *)s;
     if (h->state == S_CLOSED || h->state == S_FAILED) return 0;
-    if (ssh_get_poll_flags(h->ss) & SSH_WRITE_PENDING) {
-        ssh_blocking_flush(h->ss, 0);
-        return (ssh_get_poll_flags(h->ss) & SSH_WRITE_PENDING) != 0;
-    }
+    /* The poll flag can stay up with nothing left to send (libssh clears it
+     * only in a poll of its own), so ask the flush whether bytes remain. */
+    if (ssh_get_poll_flags(h->ss) & SSH_WRITE_PENDING)
+        return ssh_blocking_flush(h->ss, 0) == SSH_AGAIN;
     return 0;
 }
 
+/* Anything to read without the socket waking us?  libssh reads the socket
+ * inside its other calls (a write, a flush), so a packet can sit in its
+ * buffers with nothing left on the socket to say so. */
 static int s_pending(sm2_sec *s)
 {
     ssh *h = (ssh *)s;
-    return h->nout > 0 || h->kick;
+    if (h->nout > 0 || h->kick) return 1;
+    if (h->state != S_DATA || !h->ch) return 0;
+    return ssh_channel_poll(h->ch, 0) != 0 || ssh_channel_poll(h->ch, 1) != 0;
 }
 
 static int s_busy(sm2_sec *s)

@@ -28,7 +28,7 @@ typedef struct {
     int joined;
     int conn_gone, drain;
     sm2_ppp *ppp;
-    int polls, tail;
+    int polls, tail, ppp_started;
     char cid_name[24];       /* caller: its network address, shown as the caller's name */
 } bridge;
 
@@ -208,14 +208,15 @@ static int b_room(sm2_end *e)
 static void b_poll(sm2_end *e)
 {
     bridge *b = (bridge *)e;
+    /* the caller hears CONNECT at the end of the block the call came up in;
+     * start talking the block after (what came sooner would be lost) */
+    if (b->polls < 2) b->polls++;
     if (b->ppp) {
-        /* the caller hears CONNECT at the end of the block the call came up
-         * in; start talking the block after */
-        if (++b->polls == 2) sm2_ppp_start(b->ppp);
+        if (b->polls == 2 && !b->ppp_started) { b->ppp_started = 1; sm2_ppp_start(b->ppp); }
         sm2_ppp_poll(b->ppp);
     }
     if (b->conn && !b->conn_gone) sm2_conn_poll(b->conn);
-    if (b->paused && b->conn && e->call && sm2_call_room(e->call, e) > 8192) {
+    if (b->paused && b->conn && e->call && b->polls >= 2 && sm2_call_room(e->call, e) > 8192) {
         b->paused = 0;
         sm2_conn_pause(b->conn, 0);
     }

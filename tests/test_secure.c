@@ -351,10 +351,14 @@ static void test_tls(sm2_loop *loop)
 #include <sys/socket.h>
 #include <libssh/libssh.h>
 #include <libssh/server.h>
+/* the test host uses libssh's older message calls, simplest for a few lines */
+#if defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
 
 typedef struct {
     sm2_sock l;
-    ssh_key keys[2];
+    char *keys[2];                /* the host's two keys, as text: a bind keeps the key it is given */
     volatile int key;             /* which key the host shows */
     volatile int stop, hangup;
     pthread_mutex_t mu;
@@ -391,10 +395,12 @@ static void sh_session(int fd)
     ssh_session s = ssh_new();
     ssh_message m;
     ssh_channel ch = NULL;
+    ssh_key key = NULL;
     char user[64] = "", hello[128], buf[512];
     int authed = 0, shell = 0, n;
 
-    ssh_bind_options_set(b, SSH_BIND_OPTIONS_IMPORT_KEY, sh.keys[sh.key]);
+    if (ssh_pki_import_privkey_base64(sh.keys[sh.key], NULL, NULL, NULL, &key) != SSH_OK) goto out;
+    ssh_bind_options_set(b, SSH_BIND_OPTIONS_IMPORT_KEY, key);   /* the bind frees it */
     if (ssh_bind_accept_fd(b, s, fd) != SSH_OK || ssh_handle_key_exchange(s) != SSH_OK) goto out;
     while (!authed && (m = ssh_message_get(s)) != NULL) {
         if (ssh_message_type(m) == SSH_REQUEST_AUTH && ssh_message_subtype(m) == SSH_AUTH_METHOD_PASSWORD &&
@@ -493,8 +499,12 @@ static void test_ssh(sm2_loop *loop)
 
     remove(KH);
     pthread_mutex_init(&sh.mu, NULL);
-    CHECK(ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &sh.keys[0]) == SSH_OK);
-    CHECK(ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &sh.keys[1]) == SSH_OK);
+    for (fl = 0; fl < 2; fl++) {
+        ssh_key k = NULL;
+        CHECK(ssh_pki_generate(SSH_KEYTYPE_ED25519, 0, &k) == SSH_OK);
+        CHECK(ssh_pki_export_privkey_base64(k, NULL, NULL, NULL, &sh.keys[fl]) == SSH_OK);
+        ssh_key_free(k);
+    }
     sh.l = sm2_tcp_listen("127.0.0.1", 0, err, sizeof err);
     CHECK(sh.l != SM2_BAD_SOCK);
     if (sh.l == SM2_BAD_SOCK) return;
@@ -570,8 +580,8 @@ static void test_ssh(sm2_loop *loop)
     sh.stop = 1;
     sm2_sock_close(sh.l);
     pthread_join(th, NULL);
-    ssh_key_free(sh.keys[0]);
-    ssh_key_free(sh.keys[1]);
+    ssh_string_free_char(sh.keys[0]);
+    ssh_string_free_char(sh.keys[1]);
     remove(KH);
 }
 #endif
@@ -616,7 +626,13 @@ int main(void)
     printf("TLS not built in: its calls are only checked to fail\n");
 #endif
 #ifdef SSH_TESTS
-    test_ssh(loop);
+    {
+        /* the host runs on a thread in real time, so the caller must too:
+         * virtual time would race ahead of every answer */
+        sm2_loop *rt = sm2_loop_new(0);
+        test_ssh(rt);
+        sm2_loop_free(rt);
+    }
 #else
     printf("SSH not built in (or no test host here): its calls are only checked to fail\n");
 #endif

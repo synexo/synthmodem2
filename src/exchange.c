@@ -13,6 +13,7 @@
 #include "exchange.h"
 #include "log.h"
 #include "net.h"
+#include "peer.h"
 #include "synthmdm.h"
 #include "tones.h"
 
@@ -65,6 +66,8 @@ struct sm2_exchange {
     int nhooks;
     int echo_nodes, echo_busy;
     int gw_nodes, gw_busy;
+    sm2_peer_server *peer;   /* [peer]: calls from other instances */
+    int peer_out;            /* peer calls out, for the log */
     long long block;         /* 20 ms blocks since start: the clock taps mix by */
     int tones;               /* [line] tones: ring-back on audio calls */
     struct sm2_speaker *speaker;
@@ -298,7 +301,6 @@ static int check(sm2_exchange *x, const char *number, sm2_target *t, char *err, 
         if (!find_hunt(x, t->name)) { snprintf(err, (size_t)errlen, "no hunt group is named %s", t->name); return -1; }
         break;
     case SM2_T_SIP:
-    case SM2_T_PEER:
         snprintf(err, (size_t)errlen, "%s lines are not built yet", sm2_target_kind_name(t->kind));
         return -1;
     default:
@@ -357,6 +359,19 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
         if (!e) { LOGI(c->tag, "%s", why); sm2_call_refuse(c, SM2_END_FAILED); break; }
         join(c, e);
         sm2_bridge_joined(e);
+        break;
+    }
+    case SM2_T_PEER: {
+        sm2_end *e;
+        if (caller->bypass) {
+            LOGI(c->tag, "peer lines carry modem audio; a bypass port cannot use them");
+            sm2_call_refuse(c, SM2_END_FAILED);
+            break;
+        }
+        e = sm2_peer_call(x->loop, t.host, t.port, number, &x->peer_out, why, sizeof why);
+        if (!e) { LOGI(c->tag, "%s", why); sm2_call_refuse(c, SM2_END_FAILED); break; }
+        join(c, e);
+        sm2_peer_joined(e);
         break;
     }
     case SM2_T_PORT:
@@ -492,6 +507,7 @@ int sm2_exchange_listen_port(const sm2_exchange *x, const char *name)
 
 int sm2_exchange_ncalls(const sm2_exchange *x) { return x->ncalls; }
 long long sm2_exchange_block(const sm2_exchange *x) { return x->block; }
+int  sm2_exchange_peer_port(const sm2_exchange *x) { return x->peer ? sm2_peer_server_port(x->peer) : -1; }
 int  sm2_exchange_tones(const sm2_exchange *x) { return x->tones; }
 void sm2_exchange_set_speaker(sm2_exchange *x, struct sm2_speaker *s) { x->speaker = s; }
 struct sm2_speaker *sm2_exchange_speaker(const sm2_exchange *x) { return x->speaker; }
@@ -551,6 +567,19 @@ static int read_listen(sm2_exchange *x, const sm2_cfg *cfg, const char *sec, cha
     return 0;
 }
 
+static int read_peer(sm2_exchange *x, const sm2_cfg *cfg, char *err, int errlen)
+{
+    const char *addr = sm2_cfg_get(cfg, "peer", "listen", "");
+    int bad = 0;
+    long calls = sm2_cfg_get_int(cfg, "peer", "calls", 4, &bad);
+    char why[300];
+    if (bad || calls < 1 || calls > 1000) { snprintf(err, (size_t)errlen, "[peer] calls: a number from 1"); return -1; }
+    if (!addr[0]) return 0;
+    x->peer = sm2_peer_listen(x, addr, sm2_cfg_get(cfg, "peer", "target", ""), (int)calls, why, sizeof why);
+    if (!x->peer) { snprintf(err, (size_t)errlen, "[peer] listen = %s", why); return -1; }
+    return 0;
+}
+
 static int nodes(const sm2_cfg *cfg, const char *sec, int def, int *out, char *err, int errlen)
 {
     int bad = 0;
@@ -577,7 +606,8 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
             goto fail;
         }
         if (nodes(cfg, "service echo", 4, &x->echo_nodes, err, errlen) ||
-            nodes(cfg, "service gateway", 8, &x->gw_nodes, err, errlen)) goto fail;
+            nodes(cfg, "service gateway", 8, &x->gw_nodes, err, errlen) ||
+            read_peer(x, cfg, err, errlen)) goto fail;
         for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
             const char *sec = sm2_cfg_section(cfg, i);
             if (!strncmp(sec, "hunt ", 5) && sec[5]) { if (read_hunt(x, cfg, sec, err, errlen)) goto fail; }
@@ -610,5 +640,6 @@ void sm2_exchange_free(sm2_exchange *x)
         free_call(c);
     }
     for (i = 0; i < x->nlisteners; i++) free_listener(x, x->listeners[i]);
+    sm2_peer_server_free(x->peer);
     free(x);
 }

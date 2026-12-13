@@ -118,6 +118,9 @@ int main(int argc, char **argv)
         }
         printf("speaker: %s, %s\n", sm2_cfg_get(cfg, "speaker", "device", "default"),
                sm2_strcaseeq(sm2_cfg_get(cfg, "speaker", "calls", "ports"), "all") ? "every call" : "each port by ATM");
+        if (sm2_cfg_get(cfg, "peer", "listen", "")[0])
+            printf("peer lines on %s ring %s\n", sm2_cfg_get(cfg, "peer", "listen", ""),
+                   sm2_cfg_get(cfg, "peer", "target", "")[0] ? sm2_cfg_get(cfg, "peer", "target", "") : "the number dialled");
         if (sm2_cfg_get(cfg, "record", "dir", "")[0]) printf("recording calls to %s\n", sm2_cfg_get(cfg, "record", "dir", ""));
     } else {
         g_loop = sm2_loop_new(fast);

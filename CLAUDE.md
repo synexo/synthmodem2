@@ -62,6 +62,10 @@ matters as much as the call.
 - **Notifications come from the tick.** Ring, answered and ended reach an
   end from the exchange's tick, never from inside another end's callback, and
   calls are freed only once both ends have been told.
+- **Peer lines** (`peer.c`) carry 16-bit audio frames between instances
+  over TCP; each side has a jitter buffer, so the two loops' clocks never
+  need to agree. Change the wire only with a new version number in the
+  call frame.
 - **Listening.** Taps and local sounds are mixed by the exchange's block
   number (`sm2_exchange_block`), not by `now`: the loop runs one ticker's
   catch-up in full before the next, so blocks of one moment can see
@@ -88,7 +92,8 @@ make -C libsynthmodem check        # the library's own suite, after any change i
 `tests/harness.h` drives a port with a captured DTE in virtual time;
 `tests/test_echo.c` and `tests/test_net.c` show whole calls with it, and
 `tests/test_exchange.c` several calls at once, hunt groups, taps and
-profiles, and `tests/test_listen.c` the speaker (a captured mixer, checked
+profiles, `tests/test_peer.c` two exchanges on one loop joined by a real peer line,
+and `tests/test_listen.c` the speaker (a captured mixer, checked
 with Goertzel filters), tones and WAV recording. New lines
 and DTE sides should get a test like them. A TCP connect takes a loop hold
 (`sm2_loop_hold`) so virtual time waits for the network.

@@ -39,8 +39,9 @@ audio and makes a plain data call, as tcpser does.
   console                \                                    / echo           (pool of modems)
   serial port / cable     \  modem     +----------+  modem   /  telnet gateway (pool) -> BBS host
   virtual COM (SyncTERM)   >-- port ---| calls at |--audio--<   modem ports, hunt groups
-  TCP (DOSBox nullmodem)  /            |  once    |          \  SIP, sound card, peer  (later)
-  network callers        /  (modem)    +----------+           \
+  TCP (DOSBox nullmodem)  /            |  once    |          \  another synthmodem2 (peer line)
+  network callers        /  (modem)    +----------+           \  SIP, sound card       (later)
+  another synthmodem2   /
                                             |
                                         phonebook
 ```
@@ -58,9 +59,9 @@ Built in steps, one pull request each:
 | 1 | Foundation: CMake build for Windows and Linux, CI, main loop, config file, phonebook, console port, a local echo modem to call | done |
 | 2 | tcpser features over modem audio: serial ports, virtual COM ports, TCP for DOSBox, telnet and raw TCP through a gateway modem, network callers that ring, bypass | done |
 | 3 | Two sides joined by an exchange, many calls at once, service pools, hunt groups, listeners, stored profiles, a serial port as a real external modem (flow control, locked rate), ARM builds for a Raspberry Pi | done |
-| 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | this step |
-| 5 | Two instances: modem audio between machines over a pipe, socket or network | next |
-| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines | |
+| 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | done |
+| 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | this step |
+| 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines | next |
 | 7 | Sound card as the phone line | |
 | 8 | PPP and SLIP for modems that dial in | |
 
@@ -264,6 +265,40 @@ Dialling `port:NAME` (or a number the phonebook maps to it) rings another
 modem port on the same server. Two terminal programs, or a terminal and a BBS
 in DOSBox, can call each other with full modem audio.
 
+### Two instances: peer lines
+
+Two synthmodem2 servers, on one machine or on two across a network, can
+call each other with modem audio between them and no SIP. Each side runs
+one modem; the line carries the audio as a phone line would, 20 ms at a
+time, so V.34 and V.90 train across it as they do across a real one. Machine
+B takes peer calls; machine A's phonebook sends numbers to it, and B dials
+the same number in its own phonebook, so two phonebooks work like a trunk:
+
+```ini
+; machine B: the BBS
+[peer]
+listen = 6400           ; [HOST:]PORT
+;target = port:bbs      ; ring this whatever was dialled (default: the number dialled)
+;calls = 4              ; peer calls at once
+[phonebook]
+5551234 = port:bbs
+
+; machine A: the caller
+[phonebook]
+5551234 = peer:b.example.net    ; port 6400 unless given
+```
+
+A busy, unanswered or unknown number on B comes back to A's modem as
+`BUSY`, `NO ANSWER` or `NO CARRIER`. Each side's speaker and recorder work
+as for any call. Peer lines carry audio calls only: a bypass port gets `NO
+CARRIER` there.
+
+Peer lines have no password: anyone who can reach B's port can place calls
+through B, its telnet gateway included. Listen on a private address
+(`listen = 192.168.1.10:6400`), or over a VPN or an SSH tunnel, and set
+`target` to keep callers to one number. Each call takes about 130 kbit/s
+each way.
+
 ## Configuration
 
 An INI file; [synthmodem2.ini](synthmodem2.ini) is a commented example.
@@ -305,6 +340,7 @@ The answer side and the network:
 | `[service gateway]` | `nodes`: telnet and TCP calls at once (default 8) |
 | `[hunt NAME]` | `ports`: the ports `hunt:NAME` rings, first free one first |
 | `[listen NAME]` | `address` (`[HOST:]PORT`), `target` (what callers dial), `mode` (`telnet` or `raw`), `callers` (at once, default 4), `bypass` |
+| `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
 | `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`) |
 | `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
 | `[record]` | `dir`: record every audio call to WAV files here |
@@ -318,15 +354,15 @@ Phonebook targets:
 | `tcp:host:port` | a raw TCP socket through a gateway modem |
 | `port:name` | another modem port on this server |
 | `hunt:name` | the first free port of a hunt group |
-| `peer:host[:port]` | another synthmodem2's audio line (port 6400 by default; step 5) |
+| `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
 | `sip:user@host[:port]` | a SIP call (step 6) |
 
 Numbers in the phonebook may be written with punctuation (`555-1234`,
 `(555) 123-4567`); it is ignored when matching. A telnet host that refuses the
 connection gives `BUSY`, and one that cannot be found gives `NO CARRIER`; a
 pool or hunt group with no free answerer gives `BUSY`, and a port that rings
-out gives `NO ANSWER`. `peer:` and `sip:` are parsed and checked now, and
-connect in later steps.
+out gives `NO ANSWER`. `sip:` is parsed and checked now, and connects in
+step 6.
 
 ## Repository layout
 
@@ -337,6 +373,7 @@ src/                 the server
   exchange.c         the exchange: the two sides, services, hunt groups, listeners, every call's clock
   call.h             calls, their two ends and their taps
   bridge.c           ends made of a modem and bytes: the echo, the gateway, a network caller
+  peer.c             peer lines: modem audio to and from another instance, with a jitter buffer
   port.c             a modem port: a Hayes modem and its DTE, as an end on the exchange
   far.c              the emulated modem inside a bridge
   speaker.c, audio.c the speaker: ATM and ATL, one mixer for every call

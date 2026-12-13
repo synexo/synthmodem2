@@ -112,7 +112,12 @@ int main(void)
         "[port n1]\ninit = S0=1+MS=V22B\n"
         "[port n2]\ninit = S0=1+MS=V22B\n"
         "[port da]\nbypass = yes\nspeed = 9600\n"
-        "[port db]\nbypass = yes\ninit = S0=1\n", "t", err, sizeof err) == 0);
+        "[port db]\nbypass = yes\ninit = S0=1\n"
+        "[port ca]\nbypass = yes\ncaller_number = +1 555 1234\ncaller_name = ALICE\n"
+        "[port cb]\nbypass = yes\ninit = +VCID=1\n"
+        "[port cw]\nbypass = yes\ncaller_number = P\n"
+        "[port cx]\ncaller_number = alice\n"
+        "[port cy]\ncaller_name = \"quoted\"\n", "t", err, sizeof err) == 0);
     pb = sm2_phonebook_new(c, err, sizeof err);
     loop = sm2_loop_new(1);
     x = sm2_exchange_new(loop, pb, c, err, sizeof err);
@@ -209,6 +214,39 @@ int main(void)
     sm2_port_free(e);
     CHECK(run_until(&H[2], NULL, "NO CARRIER", 5));
     sm2_port_free(d);
+
+    /* ---- caller ID: between the first and second ring, under +VCID ---- */
+    d = mkport(x, c, 2, "ca");
+    e = mkport(x, c, 3, "cb");
+    h_clear(&H[2]); h_clear(&H[3]);
+    type(2, "ATDTport:cb\r");
+    CHECK(run_until(&H[3], NULL, "NAME = ALICE", 5));
+    CHECK(strstr(H[3].seen, "RING\r\n\r\nDATE = ") != NULL);
+    CHECK(strstr(H[3].seen, "NMBR = +15551234\r\nNAME = ALICE\r\n") != NULL);
+    CHECK(run_until(&H[3], NULL, "RING", 8));        /* and the rings go on */
+    CHECK(run_until(&H[3], "ATA\r", "CONNECT", 5));
+    wait_ms(&H[3], 100);
+    CHECK(seen(2, "CONNECT"));
+    sm2_port_free(d);
+    CHECK(run_until(&H[3], NULL, "NO CARRIER", 5));
+    d = mkport(x, c, 2, "cw");                      /* withheld */
+    h_clear(&H[3]);
+    type(2, "ATDTport:cb\r");
+    CHECK(run_until(&H[3], NULL, "NMBR = P", 5));
+    CHECK(strstr(H[3].seen, "NAME") == NULL);
+    sm2_port_free(d);                               /* it gave up while ringing */
+    wait_ms(&H[3], 100);
+    CHECK(run_until(&H[3], "AT+VCID=0\r", "OK", 2));     /* off: the rings alone */
+    d = mkport(x, c, 2, "ca");
+    h_clear(&H[3]);
+    type(2, "ATDTport:cb\r");
+    CHECK(run_until(&H[3], NULL, "RING", 5));
+    wait_ms(&H[3], 3500);
+    CHECK(strstr(H[3].seen, "NMBR") == NULL);
+    sm2_port_free(d);
+    sm2_port_free(e);
+    CHECK(sm2_port_new(x, "cx", c, "port cx", err, sizeof err) == NULL && strstr(err, "caller_number"));
+    CHECK(sm2_port_new(x, "cy", c, "port cy", err, sizeof err) == NULL && strstr(err, "caller_name"));
 
     /* ---- stored profiles kept in a file ---- */
     sm2_cfg_set(c, "port p", "profile", prof);

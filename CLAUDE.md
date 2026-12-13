@@ -103,6 +103,12 @@ matters as much as the call.
   `tones.c` and are switched off by `[line] tones = no`.
 - **Third-party code** is kept unmodified under `third_party/` and compiled
   with warnings off in its own target.
+- **Caller ID** travels with the call: an end sets `cid_number` and
+  `cid_name`, the exchange copies them when it dials, and the rung port
+  hands them to `sm_hayes_caller_id` 2.5 s after the first ring (the
+  library decides what the DTE sees, under `+VCID`). SIP reads and writes
+  them in `From` (and `P-Asserted-Identity`, `Privacy`); peer lines append
+  them to the call frame after a 0, which older peers ignore.
 - **Hayes behaviour belongs in the library** (`libsynthmodem/src/hayes.c`):
   AT commands, S-registers, profiles. The server only applies what the
   library decides (`sm_hayes_flow`, `sm_hayes_speaker`, `sm_hayes_sreg`, profile text).

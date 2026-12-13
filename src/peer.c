@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "callerid.h"
 #include "conn.h"
 #include "exchange.h"
 #include "log.h"
@@ -81,6 +82,7 @@ typedef struct {
     int outgoing;            /* we called them: our end answers on this exchange */
     int connected, failed, joined, gone;
     char number[128];
+    char cid_number[24], cid_name[24];   /* answer side here: who called, as the far side said */
     unsigned char in[MAX_FRAME + 3];
     int nin;
     jitter jb;
@@ -165,7 +167,7 @@ static const sm2_end_ops OPS = { e_tx, e_rx, NULL, NULL, NULL, NULL, e_answered,
 /* Answer side here: the far instance asks us to dial. */
 static int on_call_frame(peer *p, const unsigned char *d, int n)
 {
-    char err[200], num[128];
+    char err[200], num[256];
     const char *dial;
     int len = n - 2;
     if (n < 3 || d[0] != VERSION) {
@@ -182,6 +184,24 @@ static int on_call_frame(peer *p, const unsigned char *d, int n)
     if (len >= (int)sizeof num) len = (int)sizeof num - 1;
     memcpy(num, d + 2, (size_t)len);
     num[len] = 0;
+    {
+        /* after the number, a 0 and the caller's ID: number, 0, name (a
+         * version 1 peer without it ends at the number, and one that only
+         * knows the number reads up to the 0) */
+        char rest[128];
+        int at = (int)strlen(num) + 1, k = 0;
+        if (at < len) {
+            while (at < len && num[at] && k < (int)sizeof rest - 1) rest[k++] = num[at++];
+            rest[k] = 0;
+            if (!strcmp(rest, "P")) strcpy(p->cid_number, "P");
+            else sm2_cid_number_from(p->cid_number, sizeof p->cid_number, rest);
+            at++;
+            k = 0;
+            while (at < len && num[at] && k < (int)sizeof rest - 1) rest[k++] = num[at++];
+            rest[k] = 0;
+            sm2_cid_name_from(p->cid_name, sizeof p->cid_name, rest);
+        }
+    }
     dial = p->srv->target[0] ? p->srv->target : num;
     LOGI(p->tag, "the far side dialled %s; ringing %s", num, dial);
     if (!sm2_exchange_dial(p->srv->x, &p->end, dial, err, sizeof err)) {
@@ -271,14 +291,24 @@ static void conn_closed(void *ctx)
 static void conn_connected(void *ctx)
 {
     peer *p = (peer *)ctx;
-    unsigned char d[2 + sizeof p->number];
+    unsigned char d[2 + sizeof p->number + 2 * 24];
+    const char *cn = p->end.call ? sm2_call_cid_number(p->end.call) : "";
+    const char *cm = p->end.call ? sm2_call_cid_name(p->end.call) : "";
     int n = (int)strlen(p->number);
     p->connected = 1;
     LOGI(p->tag, "connected; asking it to dial %s", p->number);
     d[0] = VERSION;
     d[1] = 0;                       /* flags: an audio call */
     memcpy(d + 2, p->number, (size_t)n);
-    send_frame(p, F_CALL, d, n + 2);
+    n += 2;
+    if (cn[0] || cm[0]) {           /* the caller's ID, after a 0 */
+        d[n++] = 0;
+        memcpy(d + n, cn, strlen(cn) + 1);
+        n += (int)strlen(cn) + 1;
+        memcpy(d + n, cm, strlen(cm));
+        n += (int)strlen(cm);
+    }
+    send_frame(p, F_CALL, d, n);
 }
 
 static void conn_failed(void *ctx, int refused, const char *why)
@@ -310,6 +340,8 @@ static peer *alloc(const char *tag, int *count)
     p->end.ops = &OPS;
     p->end.name = p->tag;
     p->end.term = "ANSI";
+    p->end.cid_number = p->cid_number;
+    p->end.cid_name = p->cid_name;
     p->count = count;
     if (count) (*count)++;
     return p;

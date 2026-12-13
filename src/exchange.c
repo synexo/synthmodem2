@@ -26,6 +26,7 @@ struct sm2_call {
     sm2_exchange *x;
     int id;
     char number[128];
+    char cid_number[24], cid_name[24];
     char tag[24];
     sm2_end *caller, *answerer;
     sm2_call_state state;
@@ -135,6 +136,8 @@ int         sm2_call_is_data(const sm2_call *c) { return c->data; }
 int         sm2_call_id(const sm2_call *c) { return c->id; }
 const char *sm2_call_number(const sm2_call *c) { return c->number; }
 sm2_end    *sm2_call_caller(const sm2_call *c) { return c->caller; }
+const char *sm2_call_cid_number(const sm2_call *c) { return c->cid_number; }
+const char *sm2_call_cid_name(const sm2_call *c) { return c->cid_name; }
 sm2_end    *sm2_call_answerer(const sm2_call *c) { return c->answerer; }
 
 int sm2_call_add_tap(sm2_call *c, const sm2_tap *t)
@@ -340,6 +343,8 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
     c->id = ++x->next_id;
     snprintf(c->tag, sizeof c->tag, "call %d", c->id);
     snprintf(c->number, sizeof c->number, "%s", number);
+    snprintf(c->cid_number, sizeof c->cid_number, "%s", caller->cid_number ? caller->cid_number : "");
+    snprintf(c->cid_name, sizeof c->cid_name, "%s", caller->cid_name ? caller->cid_name : "");
     c->caller = caller;
     caller->call = c;
     c->data = caller->bypass;
@@ -396,7 +401,7 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
             sm2_call_refuse(c, SM2_END_FAILED);
             break;
         }
-        e = sm2_sip_call(x->sip, t.host, number, why, sizeof why);
+        e = sm2_sip_call(x->sip, t.host, number, c->cid_number, c->cid_name, why, sizeof why);
         if (!e) { LOGI(c->tag, "%s", why); sm2_call_refuse(c, SM2_END_FAILED); break; }
         join(c, e);
         sm2_sip_joined(e);

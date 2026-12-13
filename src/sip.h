@@ -58,8 +58,10 @@ int       sm2_sip_port(const sm2_sip *s);              /* the bound UDP port */
 /* Whether a sip: target can be dialled: 0, or -1 with err saying why. */
 int       sm2_sip_check(const sm2_sip *s, const char *addr, char *err, int errlen);
 /* The answer-side end of a call out; NULL (err says why) if the address
- * does not resolve.  number: what was dialled, the user when addr has none. */
-sm2_end  *sm2_sip_call(sm2_sip *s, const char *addr, const char *number, char *err, int errlen);
+ * does not resolve.  number: what was dialled, the user when addr has none;
+ * cid_number, cid_name: the caller's ID for From ("P" withholds it). */
+sm2_end  *sm2_sip_call(sm2_sip *s, const char *addr, const char *number,
+                       const char *cid_number, const char *cid_name, char *err, int errlen);
 void      sm2_sip_joined(sm2_end *e);                  /* after the exchange joined it */
 /* For tests and --check: an account's registration is in force. */
 int       sm2_sip_registered(const sm2_sip *s, const char *account);

@@ -67,10 +67,10 @@ Built in steps, one pull request each:
 | 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | done |
 | 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | done |
 | 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | done |
-| 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | this step |
+| 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | done |
+| 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | this step |
 
-Close behind, each with its place in the design already: caller ID, SSH and
-TLS out, line noise and other impairments, and a load benchmark of calls
+Close behind, each with its place in the design already: SSH and TLS out, line noise and other impairments, and a load benchmark of calls
 per CPU. DOS builds of the server are not planned for now; the library
 itself still builds for DOS (see its README).
 
@@ -269,6 +269,43 @@ Dialling `port:NAME` (or a number the phonebook maps to it) rings another
 modem port on the same server. Two terminal programs, or a terminal and a BBS
 in DOSBox, can call each other with full modem audio.
 
+### Caller ID
+
+A port that is rung shows who is calling between the first and second ring,
+as a modem on a phone line does, once its software asks with `AT+VCID=1`
+(or `AT#CID=1`, as many modems spell it):
+
+```
+RING
+
+DATE = 1213
+TIME = 1945
+NMBR = 5551234
+NAME = ALICE
+
+RING
+```
+
+`AT+VCID=2` gives the same as the raw Bell 202 MDMF message in hex, for
+software that decodes it itself, and `AT+VCID=0` (the factory setting) turns
+it off. Like other settings it is kept by `AT&W`. A port that answers on the
+first ring (`ATS0=1`) answers before the caller ID comes, as on a real line.
+
+Where the number and name come from:
+
+| Caller | Number | Name |
+|---|---|---|
+| a port | its `caller_number` | its `caller_name` |
+| a SIP call | the user of `P-Asserted-Identity` or `From` | its display name |
+| another instance (peer line) | the calling port's, passed along | the calling port's |
+| a network caller | none (`NMBR = O`) | its IP address |
+
+A number of `P` is withheld (`NMBR = P`), as is a SIP call with
+`Privacy: id` or from `anonymous`. Calling out through SIP, a port's name
+(and its number, when no account is used) goes in `From`, so an ATA shows
+it to the phone or modem it rings; through an account the provider sets the
+number, and `caller_number = P` asks it to withhold it.
+
 ### Two instances: peer lines
 
 Two synthmodem2 servers, on one machine or on two across a network, can
@@ -391,6 +428,8 @@ Port settings (`[port NAME]`, the call side):
 | `speed` | the rate a data call reports in CONNECT (default 38400) |
 | `term` | the terminal type told to telnet hosts that ask (default `ANSI`) |
 | `rings` | rings before an unanswered caller is let go (default 10) |
+| `caller_number` | the number this port shows when it calls: digits, `+ * #` (spaces and dashes are dropped), or `P` to withhold it |
+| `caller_name` | the name it shows: up to 15 plain characters |
 
 The answer side and the network:
 
@@ -522,6 +561,7 @@ src/                 the server
   loop.c             the main loop: sockets and 20 ms tickers, real or virtual time
   exchange.c         the exchange: the two sides, services, hunt groups, listeners, every call's clock
   call.h             calls, their two ends and their taps
+  callerid.c         caller ID numbers and names, as configured and as networks give them
   bridge.c           ends made of a modem and bytes: the echo, the gateway, dial-up networking, a network caller
   ppp.c              PPP and SLIP servers
   nat.c              the user-mode network behind them: TCP, UDP, DNS and ping

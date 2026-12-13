@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "callerid.h"
 #include "exchange.h"
 #include "g711.h"
 #include "jbuf.h"
@@ -85,6 +86,8 @@ typedef struct sip_call {
     int gone;                      /* the exchange is done with our end */
     int got_1xx, got_final, cancel_pending, sent_cancel;
     char number[128];
+    char cid_number[24], cid_name[24];   /* incoming: who is calling; outgoing: who we say we are */
+    int privacy;                   /* outgoing: the caller withheld its number */
     /* the dialog */
     sm2_addr peer;                 /* incoming: the INVITE's source; outgoing: the first hop */
     char call_id[128], ltag[32], rtag[96];
@@ -599,6 +602,57 @@ static void e_ended(sm2_end *e, sm2_end_why why)
 
 static const sm2_end_ops OPS = { e_tx, e_rx, NULL, NULL, NULL, NULL, e_answered, e_ended };
 
+/* The display name of a From or P-Asserted-Identity value: "Bob" <...> or Bob <...>. */
+static void display_name(const char *v, char *out, int len)
+{
+    char t[128];
+    int n = 0;
+    out[0] = 0;
+    if (!v) return;
+    while (*v == ' ') v++;
+    if (*v == '"') {
+        for (v++; *v && *v != '"' && n < (int)sizeof t - 1; v++) {
+            if (*v == '\\' && v[1]) v++;
+            t[n++] = *v;
+        }
+    } else {
+        const char *lt = strchr(v, '<');
+        while (lt && v < lt && n < (int)sizeof t - 1) t[n++] = *v++;
+    }
+    t[n] = 0;
+    sm2_cid_name_from(out, len, t);
+}
+
+/* Who an INVITE is from, for caller ID: the network's asserted identity
+ * when it gave one, else From; withheld under Privacy: id or as anonymous. */
+static void caller_of(sip_call *c, const sip_msg *m)
+{
+    const char *from = sip_get(m, "From"), *pai = sip_get(m, "P-Asserted-Identity");
+    const char *priv = sip_get(m, "Privacy"), *who = pai ? pai : from;
+    char uri[256];
+    sip_uri u;
+    sip_uri_of(who, uri, sizeof uri);
+    if (!strncmp(uri, "tel:", 4)) {
+        char *semi = strchr(uri, ';');
+        if (semi) *semi = 0;
+        sm2_cid_number_from(c->cid_number, sizeof c->cid_number, uri + 4);
+    } else if (!sip_uri_parse(uri, &u)) {
+        char *semi = strchr(u.user, ';');
+        if (semi) *semi = 0;
+        sm2_cid_number_from(c->cid_number, sizeof c->cid_number, u.user);
+        if (sm2_strcaseeq(u.user, "anonymous")) priv = "id";
+    }
+    display_name(who, c->cid_name, sizeof c->cid_name);
+    if (!c->cid_name[0] && who != from) display_name(from, c->cid_name, sizeof c->cid_name);
+    if (sm2_strcaseeq(c->cid_name, "anonymous")) c->cid_name[0] = 0;
+    if (priv && (strstr(priv, "id") || strstr(priv, "user"))) {
+        strcpy(c->cid_number, "P");
+        if (!c->cid_name[0]) strcpy(c->cid_name, "P");
+    }
+    c->end.cid_number = c->cid_number;
+    c->end.cid_name = c->cid_name;
+}
+
 static sip_call *call_new(sm2_sip *s, const char *tag, int outgoing)
 {
     sip_call *c = (sip_call *)calloc(1, sizeof *c);
@@ -725,6 +779,7 @@ static void on_invite(sm2_sip *s, const sip_msg *m, const char *raw, int rawlen,
     v = sip_get(m, "From");
     sip_param(v, "tag", c->rtag, sizeof c->rtag);
     snprintf(c->to, sizeof c->to, "%s", v);
+    caller_of(c, m);
     v = sip_get(m, "To");
     snprintf(c->from, sizeof c->from, "%s;tag=%s", v, c->ltag);
     v = sip_get(m, "Contact");
@@ -919,6 +974,7 @@ static int send_invite(sip_call *c)
     sip_add(&b, "Contact: <sip:%s@%s:%d>\r\nAllow: " ALLOW "\r\n",
             c->acct ? c->acct->user : AGENT, ip, c->my_port);
     if (c->have_chal) auth_line(&b, c->acct, &c->chal, c->chal_proxy, &c->nc, "INVITE", c->ruri);
+    if (c->privacy) sip_add(&b, "Privacy: id\r\n");
     sip_add(&b, "Content-Type: application/sdp\r\n");
     finish(&b, body, sb.len);
     if (b.over) return -1;
@@ -1267,10 +1323,12 @@ int sm2_sip_check(const sm2_sip *s, const char *addr, char *err, int errlen)
     return parse_dest(s, addr, "0", &d, err, errlen);
 }
 
-sm2_end *sm2_sip_call(sm2_sip *s, const char *addr, const char *number, char *err, int errlen)
+sm2_end *sm2_sip_call(sm2_sip *s, const char *addr, const char *number,
+                      const char *cid_number, const char *cid_name, char *err, int errlen)
 {
     dest d;
-    char tag[96], ip[32], tok[24];
+    char tag[96], ip[32], tok[24], disp[48] = "";
+    int withheld = cid_number && !strcmp(cid_number, "P");
     sip_call *c;
     if (parse_dest(s, addr, number, &d, err, errlen)) return NULL;
     if (d.acct) snprintf(tag, sizeof tag, "sip %.40s via %.40s", d.user, d.acct->name);
@@ -1286,14 +1344,21 @@ sm2_end *sm2_sip_call(sm2_sip *s, const char *addr, const char *number, char *er
     ip_str(c->my_ip, ip, sizeof ip);
     sip_token(tok, 17);
     snprintf(c->call_id, sizeof c->call_id, "%s@%s", tok, ip);
+    /* who we say is calling: a provider puts its own number on the call, so
+     * through an account only the name (or the withholding) is ours to give */
+    c->privacy = withheld;
+    if (withheld) snprintf(disp, sizeof disp, "\"Anonymous\" ");
+    else if (cid_name && cid_name[0]) snprintf(disp, sizeof disp, "\"%.15s\" ", cid_name);
     if (d.acct) {
         snprintf(c->ruri, sizeof c->ruri, "sip:%.127s@%.250s", d.user, d.acct->domain);
-        snprintf(c->from, sizeof c->from, "<sip:%s@%s>;tag=%s", d.acct->user, d.acct->domain, c->ltag);
+        snprintf(c->from, sizeof c->from, "%s<sip:%s@%s>;tag=%s", disp, d.acct->user, d.acct->domain, c->ltag);
     } else {
         char port[16] = "";
         if (d.port) snprintf(port, sizeof port, ":%d", d.port);
         snprintf(c->ruri, sizeof c->ruri, "sip:%.127s%s%.250s%s", d.user, d.user[0] ? "@" : "", d.host, port);
-        snprintf(c->from, sizeof c->from, "<sip:" AGENT "@%s>;tag=%s", ip, c->ltag);
+        if (withheld) snprintf(c->from, sizeof c->from, "%s<sip:anonymous@anonymous.invalid>;tag=%s", disp, c->ltag);
+        else snprintf(c->from, sizeof c->from, "%s<sip:%s@%s>;tag=%s", disp,
+                      cid_number && cid_number[0] && !strchr(cid_number, '#') ? cid_number : AGENT, ip, c->ltag);
     }
     snprintf(c->to, sizeof c->to, "<%s>", c->ruri);
     if (rtp_open(c)) {

@@ -6,6 +6,10 @@
  * readings follow SynthLink's typed AT line (public/main.js); the basic
  * command set, S registers and result codes are the Hayes / V.250 ones.
  *
+ * Caller ID (+VCID, and #CID as many modems spell it) is shown between the
+ * first and second ring, in the Rockwell text form or as the Bell 202 MDMF
+ * message in hex; the application hands over what the line said.
+ *
  * A call can also be a data call: the line is already a byte stream (a telnet
  * or TCP connection), so no modem runs and payload goes straight between the
  * DTE and the application (sm_hayes_data_up, to_line, sm_hayes_from_line).
@@ -35,6 +39,7 @@ typedef struct {
     int es_orig, es_ofb, es_afb;
     int ds_dir, ds44_dir;
     int report_er, report_dr;
+    int vcid;                     /* +VCID: caller ID 0 off, 1 as text, 2 as the raw message */
 } prof;
 
 struct sm_hayes {
@@ -328,6 +333,17 @@ static int digits_list(char *a, int *v, int max)
     }
 }
 
+/* +VCID and #CID: ? reads, =? lists, =0..2 sets */
+static int caller_id_cmd(sm_hayes *h, const char *name, const char *a)
+{
+    char b[24];
+    if (!strcmp(a, "?")) { sprintf(b, "%s: %d", name, h->p.vcid); info(h, b); return 1; }
+    if (!strcmp(a, "=?")) { sprintf(b, "%s: (0-2)", name); info(h, b); return 1; }
+    if (a[0] != '=' || a[1] < '0' || a[1] > '2' || a[2]) return 0;
+    h->p.vcid = a[1] - '0';
+    return 1;
+}
+
 /* one extended command, "+NAME...", up to its ';' (already cut) */
 static int extended(sm_hayes *h, char *c)
 {
@@ -374,10 +390,11 @@ static int extended(sm_hayes *h, char *c)
         *r = a[1] - '0';
         return 1;
     }
+    if (!strcmp(name, "VCID")) return caller_id_cmd(h, "+VCID", a);
     if (!strcmp(name, "GMI")) { info(h, "SynthLink"); return !*a; }
     if (!strcmp(name, "GMM")) { info(h, "libsynthmodem"); return !*a; }
     if (!strcmp(name, "GMR")) { info(h, sm_version()); return !*a; }
-    if (!strcmp(name, "GCAP")) { info(h, "+GCAP: +MS,+ES,+DS,+DS44,+ER,+DR"); return !*a; }
+    if (!strcmp(name, "GCAP")) { info(h, "+GCAP: +MS,+ES,+DS,+DS44,+ER,+DR,+VCID"); return !*a; }
     if (!strcmp(name, "SMRN")) {     /* ours: renegotiate the rate of the call up now */
         long b = 0;
         if (*a == '=') { for (k = 1; a[k]; k++) if (!isdigit((unsigned char)a[k])) return 0; b = atol(a + 1); }
@@ -397,9 +414,10 @@ static void profile_text(const prof *p, char *b)
                 p->dcd_mode, p->dtr_mode, p->flow, p->speaker, p->volume, p->wmode);
     for (k = 0; k < NSREG; k++)
         if (k != 1 && p->s[k] != FACTORY_S[k]) n += sprintf(b + n, "S%d=%d", k, p->s[k]);
-    sprintf(b + n, "+MS=%s,%d,%ld,%ld;+ES=%d,%d,%d;+DS=%d;+DS44=%d;+ER=%d;+DR=%d",
-            j < NCARRIERS ? CARRIERS[j].tok : "V22B", p->automode, (long)p->min_bps, (long)p->max_bps,
-            p->es_orig, p->es_ofb, p->es_afb, p->ds_dir, p->ds44_dir, p->report_er, p->report_dr);
+    n += sprintf(b + n, "+MS=%s,%d,%ld,%ld;+ES=%d,%d,%d;+DS=%d;+DS44=%d;+ER=%d;+DR=%d",
+                 j < NCARRIERS ? CARRIERS[j].tok : "V22B", p->automode, (long)p->min_bps, (long)p->max_bps,
+                 p->es_orig, p->es_ofb, p->es_afb, p->ds_dir, p->ds44_dir, p->report_er, p->report_dr);
+    if (p->vcid) sprintf(b + n, ";+VCID=%d", p->vcid);   /* only when set: older saved text stays the same */
 }
 
 static void show_one(sm_hayes *h, const char *title, const prof *p)
@@ -416,9 +434,10 @@ static void show_one(sm_hayes *h, const char *title, const prof *p)
     }
     if (n) { outs(h, b); crlf(h); }
     for (k = 0; k < NCARRIERS; k++) if (CARRIERS[k].p == p->carrier) break;
-    sprintf(b, "+MS: %s,%d,%ld,%ld  +ES: %d,%d,%d  +DS: %d  +DS44: %d  +ER: %d  +DR: %d",
-            k < NCARRIERS ? CARRIERS[k].tok : "?", p->automode, (long)p->min_bps, (long)p->max_bps,
-            p->es_orig, p->es_ofb, p->es_afb, p->ds_dir, p->ds44_dir, p->report_er, p->report_dr);
+    n = sprintf(b, "+MS: %s,%d,%ld,%ld  +ES: %d,%d,%d  +DS: %d  +DS44: %d  +ER: %d  +DR: %d",
+                k < NCARRIERS ? CARRIERS[k].tok : "?", p->automode, (long)p->min_bps, (long)p->max_bps,
+                p->es_orig, p->es_ofb, p->es_afb, p->ds_dir, p->ds44_dir, p->report_er, p->report_dr);
+    if (p->vcid) sprintf(b + n, "  +VCID: %d", p->vcid);
     outs(h, b); crlf(h);
 }
 
@@ -528,6 +547,15 @@ static int run_line(sm_hayes *h, char *s)
             if (semi) *semi = 0;
             if (!extended(h, e)) return 0;
             s = semi ? semi + 1 : e + strlen(e);
+            break;
+        }
+        case '#': {                   /* #CID, the older spelling of +VCID */
+            char *semi = strchr(s, ';');
+            if (toupper((unsigned char)s[0]) != 'C' || toupper((unsigned char)s[1]) != 'I' ||
+                toupper((unsigned char)s[2]) != 'D') return 0;
+            if (semi) *semi = 0;
+            if (!caller_id_cmd(h, "#CID", s + 3)) return 0;
+            s = semi ? semi + 1 : s + strlen(s);
             break;
         }
         case ';': break;
@@ -653,6 +681,71 @@ void sm_hayes_ring(sm_hayes *h)
     result(h, R_RING);
     if (h->dtr_off && h->p.dtr_mode >= 2) return;    /* no auto-answer with DTR off */
     if (h->p.s[0] && h->p.s[1] >= h->p.s[0]) do_answer(h);
+}
+
+/* Printable ASCII only, at most max characters. */
+static void cid_clean(char *d, const char *s, int max)
+{
+    int n = 0;
+    if (s) for (; *s && n < max; s++) if (*s >= 0x20 && *s < 0x7F) d[n++] = *s;
+    d[n] = 0;
+}
+
+static int cid_hex(char *d, const sm_u8 *m, int n)
+{
+    static const char HEX[] = "0123456789ABCDEF";
+    int k;
+    for (k = 0; k < n; k++) { d[2 * k] = HEX[m[k] >> 4]; d[2 * k + 1] = HEX[m[k] & 15]; }
+    d[2 * n] = 0;
+    return 2 * n;
+}
+
+/* An MDMF parameter: the value, or its absence reason (P private, O unavailable). */
+static int mdmf_param(sm_u8 *m, int at, int type, int why_type, const char *v)
+{
+    int k, n = (int)strlen(v);
+    if (n == 1 && (v[0] == 'P' || v[0] == 'O')) type = why_type;
+    m[at++] = (sm_u8)type;
+    m[at++] = (sm_u8)n;
+    for (k = 0; k < n; k++) m[at++] = (sm_u8)v[k];
+    return at;
+}
+
+void sm_hayes_caller_id(sm_hayes *h, const char *number, const char *name,
+                        int month, int day, int hour, int minute)
+{
+    char nm[24], na[24], b[64], hex[2 * 80 + 1];
+    sm_u8 m[80];
+    int n, k, sum;
+    if (!h->p.vcid || h->offhook) return;
+    cid_clean(nm, number, 20);
+    cid_clean(na, name, 15);
+    if (!nm[0]) strcpy(nm, "O");
+    if (month < 1 || month > 12 || day < 1 || day > 31 || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+        month = day = 1;
+        hour = minute = 0;
+    }
+    if (h->p.vcid == 1) {
+        crlf(h);
+        sprintf(b, "DATE = %02d%02d", month, day); outs(h, b); crlf(h);
+        sprintf(b, "TIME = %02d%02d", hour, minute); outs(h, b); crlf(h);
+        outs(h, "NMBR = "); outs(h, nm); crlf(h);
+        if (na[0]) { outs(h, "NAME = "); outs(h, na); crlf(h); }
+        return;
+    }
+    /* the MDMF message as it crosses the line, checksum and all (Bellcore GR-30) */
+    m[0] = 0x80;
+    n = 2;
+    m[n++] = 1; m[n++] = 8;
+    sprintf(b, "%02d%02d%02d%02d", month, day, hour, minute);
+    for (k = 0; k < 8; k++) m[n++] = (sm_u8)b[k];
+    n = mdmf_param(m, n, 2, 4, nm);
+    if (na[0]) n = mdmf_param(m, n, 7, 8, na);
+    m[1] = (sm_u8)(n - 2);
+    for (sum = 0, k = 0; k < n; k++) sum += m[k];
+    m[n++] = (sm_u8)(-sum & 0xFF);
+    cid_hex(hex, m, n);
+    crlf(h); outs(h, hex); crlf(h);
 }
 
 void sm_hayes_dtr(sm_hayes *h, int on)

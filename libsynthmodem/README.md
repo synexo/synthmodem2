@@ -338,6 +338,7 @@ The pointers in an event are valid only during the callback.
 | `sm_hayes_from_dte(h, d, n)` | bytes from the user: commands in command mode, payload online |
 | `sm_hayes_dte_room(h)`, `sm_hayes_cts(h)` | room in the payload queue; CTS (circuit 106) |
 | `sm_hayes_ring(h)` | an incoming ring cycle (call it every ~6 s while ringing); S0 decides auto-answer |
+| `sm_hayes_caller_id(h, number, name, month, day, hour, minute)` | caller ID, after the first ring: shown under `+VCID=1` or `2` |
 | `sm_hayes_dtr(h, on)` | DTR from the DTE, for a serial port; acts per `AT&D` |
 | `sm_hayes_line_up(h)` | the number this modem dialled has answered |
 | `sm_hayes_line_busy(h)`, `sm_hayes_line_dropped(h)` | busy tone heard; the far end or the line went away |
@@ -394,6 +395,7 @@ The pointers in an event are valid only during the callback.
 | `AT+ES=1` / `AT+ES=3,0,2` | buffered only / V.42 with detection |
 | `AT+DS=0/3`, `AT+DS44=0/3` | V.42bis / V.44 off or on |
 | `AT+ER=1`, `AT+DR=1` | `+ER:` and `+DR:` reports before CONNECT |
+| `AT+VCID=n`, `AT#CID=n` | caller ID between the first and second ring: 0 off, 1 as `DATE`, `TIME`, `NMBR` and `NAME` lines, 2 as the MDMF message in hex; kept in a profile |
 | `AT+GMI` `+GMM` `+GMR` `+GCAP` | identification |
 | `AT+SMRN[=<bps>]` | (this library) renegotiate the running call's rate |
 

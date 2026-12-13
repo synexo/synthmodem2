@@ -15,7 +15,8 @@
 
 #define RING    16384                 /* two seconds; a power of two */
 #define MASK    (RING - 1)
-#define TAPS    16                    /* interpolator: 7 behind, 8 ahead */
+#define TAPS    (2 * SM2_INTERP_HALF)  /* interpolator: HALF - 1 behind, HALF ahead */
+#define BEHIND  (SM2_INTERP_HALF - 1)
 #define PHASES  256
 #define SR      8000.0
 #define MAX_PPM 500.0
@@ -31,22 +32,51 @@
 static float taps[PHASES + 1][TAPS];
 static int taps_made;
 
-/* Windowed sinc (Blackman), one row per fractional position. */
+/* I0, for the Kaiser window. */
+static double bessel0(double x)
+{
+    double sum = 1.0, term = 1.0;
+    int k;
+    for (k = 1; k < 40; k++) {
+        term *= (x / (2.0 * k)) * (x / (2.0 * k));
+        sum += term;
+    }
+    return sum;
+}
+
+/* Windowed sinc (Kaiser), one row per fractional position.  Long enough to
+ * keep modem audio clean up to about 3.7 kHz: V.34's top band passes. */
 static void make_taps(void)
 {
+    const double beta = 8.0, half = SM2_INTERP_HALF;
     int p, k;
     for (p = 0; p <= PHASES; p++) {
         double f = (double)p / PHASES, sum = 0, row[TAPS];
         for (k = 0; k < TAPS; k++) {
-            double t = (k - 7) - f, w, s;
+            double t = (k - BEHIND) - f, w, s, u = t / half;
             s = fabs(t) < 1e-12 ? 1.0 : sin(M_PI * t) / (M_PI * t);
-            w = fabs(t) >= 8.0 ? 0.0 : 0.42 + 0.5 * cos(M_PI * t / 8.0) + 0.08 * cos(2.0 * M_PI * t / 8.0);
+            w = fabs(u) >= 1.0 ? 0.0 : bessel0(beta * sqrt(1.0 - u * u)) / bessel0(beta);
             row[k] = s * w;
             sum += row[k];
         }
         for (k = 0; k < TAPS; k++) taps[p][k] = (float)(row[k] / sum);
     }
     taps_made = 1;
+}
+
+float sm2_interp(const float *x, double frac)
+{
+    double ph;
+    int p, k;
+    float w, v = 0.0f;
+    if (!taps_made) make_taps();
+    if (frac <= 0.0) return x[0];
+    ph = frac * PHASES;
+    p = (int)ph;
+    if (p >= PHASES) return x[1];
+    w = (float)(ph - p);
+    for (k = 0; k < TAPS; k++) v += (taps[p][k] + w * (taps[p + 1][k] - taps[p][k])) * x[k - BEHIND];
+    return v;
 }
 
 struct sm2_jbuf {
@@ -194,7 +224,7 @@ void sm2_jbuf_get(sm2_jbuf *j, float *out, int n)
             float w = (float)(ph - p), v = 0.0f;
             for (k = 0; k < TAPS; k++) {
                 float h = taps[p][k] + w * (taps[p + 1][k] - taps[p][k]);
-                v += h * at(j, (j->pos + (unsigned long)k - 7UL) & 0xffffffffUL, k == 7 ? &miss : NULL);
+                v += h * at(j, (j->pos + (unsigned long)k - (unsigned long)BEHIND) & 0xffffffffUL, k == BEHIND ? &miss : NULL);
             }
             out[i] = v;
         }

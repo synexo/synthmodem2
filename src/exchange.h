@@ -13,6 +13,8 @@
  *     gateway, which answers the call's audio and carries its data to a
  *     telnet or TCP host.  A pool takes as many calls at once as it has
  *     nodes; the next caller hears BUSY.
+ *   - Sound lines (sound.h), the real modem on a sound card, rung as
+ *     sound:NAME; they register as ports do.
  *   - Modem ports, rung by name (port:NAME) or through a hunt group
  *     (hunt:NAME), which rings the first free port of a list: a multi-node
  *     BBS on several COM ports.

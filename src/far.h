@@ -31,8 +31,10 @@ typedef struct {
     int qh, ql;
 } sm2_far;
 
-/* role: SM_ANSWER for a service, SM_ORIGINATE for a network caller. */
-void sm2_far_init(sm2_far *f, sm_role role, const char *tag, const sm2_far_sink *sink);
+/* role: SM_ANSWER for a service, SM_ORIGINATE for a network caller.
+ * analog: the other modem is on an analog line (a sound card), where the
+ * digital modulation of V.90 cannot reach; offer V.34 and below. */
+void sm2_far_init(sm2_far *f, sm_role role, int analog, const char *tag, const sm2_far_sink *sink);
 void sm2_far_done(sm2_far *f);
 /* One block: what the modem sends, then what it hears. */
 void sm2_far_audio_tx(sm2_far *f, float *out, int n);

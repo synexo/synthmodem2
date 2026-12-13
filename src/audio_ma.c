@@ -137,13 +137,180 @@ void sm2_audiodev_write(sm2_audiodev *d, const float *s, int n)
 int sm2_audiodev_list(FILE *f)
 {
     ma_context ctx;
-    ma_device_info *play = NULL;
-    ma_uint32 nplay = 0, i;
+    ma_device_info *play = NULL, *cap = NULL;
+    ma_uint32 nplay = 0, ncap = 0, i;
     if (ma_context_init(NULL, 0, NULL, &ctx) != MA_SUCCESS) return -1;
-    if (ma_context_get_devices(&ctx, &play, &nplay, NULL, NULL) != MA_SUCCESS) { ma_context_uninit(&ctx); return -1; }
+    if (ma_context_get_devices(&ctx, &play, &nplay, &cap, &ncap) != MA_SUCCESS) { ma_context_uninit(&ctx); return -1; }
     fprintf(f, "sound output (%s):\n", ma_get_backend_name(ctx.backend));
     for (i = 0; i < nplay; i++) fprintf(f, "  %s%s\n", play[i].name, play[i].isDefault ? "  (default)" : "");
     if (!nplay) fprintf(f, "  none\n");
+    fprintf(f, "sound input:\n");
+    for (i = 0; i < ncap; i++) fprintf(f, "  %s%s\n", cap[i].name, cap[i].isDefault ? "  (default)" : "");
+    if (!ncap) fprintf(f, "  none\n");
     ma_context_uninit(&ctx);
-    return (int)nplay;
+    return (int)(nplay + ncap);
+}
+
+/* ---- a sound card as a phone line ---- */
+
+struct sm2_duplex {
+    ma_context ctx;
+    ma_device dev;
+    ma_pcm_rb cap, play;
+    ma_timer timer;
+    ma_spinlock lock;          /* what the callback last saw, read together */
+    ma_uint64 captured;        /* frames the card has captured (kept or not) */
+    double cb_time;            /* when the callback last ran, in seconds */
+    int ran;
+};
+
+/* The device's thread: keep what it captured and play what is queued
+ * (silence when nothing is).  It notes when it ran, so the line can tell
+ * where the card's clock stands between callbacks. */
+static void duplex_cb(ma_device *dev, void *out, const void *in, ma_uint32 frames)
+{
+    sm2_duplex *d = (sm2_duplex *)dev->pUserData;
+    const float *src = (const float *)in;
+    float *o = (float *)out;
+    ma_uint32 left = frames, done = 0;
+    while (in && left > 0) {
+        ma_uint32 n = left;
+        void *p;
+        if (ma_pcm_rb_acquire_write(&d->cap, &n, &p) != MA_SUCCESS || n == 0) break;   /* full: drop */
+        memcpy(p, src, n * sizeof(float));
+        ma_pcm_rb_commit_write(&d->cap, n);
+        src += n;
+        left -= n;
+    }
+    while (done < frames) {
+        ma_uint32 n = frames - done;
+        void *p;
+        if (ma_pcm_rb_acquire_read(&d->play, &n, &p) != MA_SUCCESS || n == 0) break;
+        memcpy(o + done, p, n * sizeof(float));
+        ma_pcm_rb_commit_read(&d->play, n);
+        done += n;
+    }
+    if (done < frames) memset(o + done, 0, (frames - done) * sizeof(float));
+    ma_spinlock_lock(&d->lock);
+    d->captured += frames;
+    d->cb_time = ma_timer_get_time_in_seconds(&d->timer);
+    d->ran = 1;
+    ma_spinlock_unlock(&d->lock);
+}
+
+static ma_device_id *find_dev(ma_device_info *list, ma_uint32 n, const char *want)
+{
+    ma_uint32 i;
+    for (i = 0; i < n; i++)
+        if (name_has(list[i].name, want)) return &list[i].id;
+    return NULL;
+}
+
+sm2_duplex *sm2_duplex_open(const char *playback, const char *capture, int latency_ms, char *err, int errlen)
+{
+    sm2_duplex *d = (sm2_duplex *)calloc(1, sizeof *d);
+    ma_device_config cfg;
+    ma_device_info *play = NULL, *cap = NULL;
+    ma_uint32 nplay = 0, ncap = 0;
+    ma_device_id *pid = NULL, *cid = NULL;
+    if (!d) abort();
+    if (latency_ms < 20) latency_ms = 20;
+    if (latency_ms > 500) latency_ms = 500;
+    if (ma_context_init(NULL, 0, NULL, &d->ctx) != MA_SUCCESS) {
+        snprintf(err, (size_t)errlen, "no sound system found");
+        free(d);
+        return NULL;
+    }
+    if (ma_context_get_devices(&d->ctx, &play, &nplay, &cap, &ncap) != MA_SUCCESS) nplay = ncap = 0;
+    if (playback && playback[0] && strcmp(playback, "default") && !(pid = find_dev(play, nplay, playback))) {
+        snprintf(err, (size_t)errlen, "no playback device matches \"%s\" (see --list-audio)", playback);
+        goto fail;
+    }
+    if (capture && capture[0] && strcmp(capture, "default") && !(cid = find_dev(cap, ncap, capture))) {
+        snprintf(err, (size_t)errlen, "no capture device matches \"%s\" (see --list-audio)", capture);
+        goto fail;
+    }
+    ma_pcm_rb_init(ma_format_f32, 1, RATE * RING_MS / 1000, NULL, NULL, &d->cap);
+    ma_pcm_rb_init(ma_format_f32, 1, RATE * RING_MS / 1000, NULL, NULL, &d->play);
+    ma_timer_init(&d->timer);
+    cfg = ma_device_config_init(ma_device_type_duplex);
+    cfg.playback.pDeviceID = pid;
+    cfg.playback.format = ma_format_f32;
+    cfg.playback.channels = 1;
+    cfg.capture.pDeviceID = cid;
+    cfg.capture.format = ma_format_f32;
+    cfg.capture.channels = 1;
+    cfg.sampleRate = RATE;
+    cfg.periodSizeInMilliseconds = (ma_uint32)(latency_ms / 3 > 5 ? latency_ms / 3 : 5);
+    cfg.dataCallback = duplex_cb;
+    cfg.pUserData = d;
+    if (ma_device_init(&d->ctx, &cfg, &d->dev) != MA_SUCCESS || ma_device_start(&d->dev) != MA_SUCCESS) {
+        snprintf(err, (size_t)errlen, "cannot open the sound device for capture and playback");
+        ma_pcm_rb_uninit(&d->cap);
+        ma_pcm_rb_uninit(&d->play);
+        goto fail;
+    }
+    return d;
+fail:
+    ma_context_uninit(&d->ctx);
+    free(d);
+    return NULL;
+}
+
+void sm2_duplex_close(sm2_duplex *d)
+{
+    if (!d) return;
+    ma_device_uninit(&d->dev);
+    ma_pcm_rb_uninit(&d->cap);
+    ma_pcm_rb_uninit(&d->play);
+    ma_context_uninit(&d->ctx);
+    free(d);
+}
+
+int sm2_duplex_read(sm2_duplex *d, float *out, int n)
+{
+    int got = 0;
+    while (got < n) {
+        ma_uint32 k = (ma_uint32)(n - got);
+        void *p;
+        if (ma_pcm_rb_acquire_read(&d->cap, &k, &p) != MA_SUCCESS || k == 0) break;
+        memcpy(out + got, p, k * sizeof(float));
+        ma_pcm_rb_commit_read(&d->cap, k);
+        got += (int)k;
+    }
+    return got;
+}
+
+void sm2_duplex_write(sm2_duplex *d, const float *s, int n)
+{
+    while (n > 0) {
+        ma_uint32 k = (ma_uint32)n;
+        void *p;
+        if (ma_pcm_rb_acquire_write(&d->play, &k, &p) != MA_SUCCESS || k == 0) return;
+        memcpy(p, s, k * sizeof(float));
+        ma_pcm_rb_commit_write(&d->play, k);
+        s += k;
+        n -= (int)k;
+    }
+}
+
+void sm2_duplex_clock(sm2_duplex *d, double *frames, double *pending)
+{
+    double now, dt, ran_for;
+    ma_uint64 cap;
+    int ran;
+    ma_uint32 queued;
+    ma_spinlock_lock(&d->lock);
+    now = ma_timer_get_time_in_seconds(&d->timer);
+    cap = d->captured;
+    dt = now - d->cb_time;
+    ran = d->ran;
+    queued = ma_pcm_rb_available_read(&d->play);
+    ma_spinlock_unlock(&d->lock);
+    if (!ran || dt < 0) dt = 0;
+    if (dt > 0.2) dt = 0.2;                   /* a stalled card does not run on */
+    ran_for = dt * RATE;
+    *frames = (double)cap + ran_for;
+    *pending = (double)queued - ran_for;
+    if (*pending < 0) *pending = 0;
 }

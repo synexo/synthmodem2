@@ -10,6 +10,7 @@
  *   sip:user@host[:port]      a SIP call (sip:NUMBER@ACCOUNT through an account)
  *   peer:host[:port]          another synthmodem2's audio line, port 6400
  *   port:name                 another modem port in this server
+ *   sound:name                the real modem on a sound card (sound.h)
  *   hunt:name                 the first free port of a hunt group
  *
  * The [phonebook] section maps numbers to targets.  A dial string that is not

@@ -41,4 +41,10 @@ void      sm2_jbuf_put(sm2_jbuf *j, unsigned long ts, const float *s, int n, int
 void      sm2_jbuf_get(sm2_jbuf *j, float *out, int n);
 void      sm2_jbuf_stats_of(const sm2_jbuf *j, sm2_jbuf_stats *st);
 
+/* The interpolator on its own: the value frac (0 to 1) past x[0], from
+ * x[1 - SM2_INTERP_HALF] to x[SM2_INTERP_HALF].  For resampling a stream we
+ * make (resamp.h), and a sound card's capture (sound.c). */
+#define SM2_INTERP_HALF 32
+float     sm2_interp(const float *x, double frac);
+
 #endif

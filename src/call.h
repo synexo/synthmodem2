@@ -62,6 +62,8 @@ struct sm2_end {
     int bypass;            /* asks for data calls */
     int max_rings;         /* answerer: ring cycles before NO ANSWER; 0 never */
     const char *term;      /* caller: the terminal type to tell telnet hosts */
+    int analog;            /* a real modem on an analog line (a sound card):
+                              the modems we run against it leave out V.90 */
 };
 
 /* A tap sees every block of an audio call, and may change it.  While the

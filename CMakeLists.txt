@@ -46,6 +46,7 @@ add_library(sm2core STATIC
   src/bridge.c
   src/callerid.c
   src/config.c
+  src/cli.c
   src/conn.c
   src/dash.c
   src/dtmf.c
@@ -171,7 +172,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair secure dash)
+  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair secure dash cli)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
@@ -189,6 +190,10 @@ if(BUILD_TESTING)
   set_tests_properties(cli_check_dashboard PROPERTIES PASS_REGULAR_EXPRESSION "dashboard: http://127.0.0.1:9090/")
   add_test(NAME cli_check_dashboard_open COMMAND synthmodem2 --check --dashboard 0.0.0.0:9090 -c ${CMAKE_CURRENT_SOURCE_DIR}/synthmodem2.ini)
   set_tests_properties(cli_check_dashboard_open PROPERTIES WILL_FAIL TRUE)
+  add_test(NAME cli_check_args COMMAND synthmodem2 --check --port vcom=tcp:127.0.0.1:0 -n 1=echo --listen 2001=port:vcom,raw)
+  set_tests_properties(cli_check_args PROPERTIES PASS_REGULAR_EXPRESSION "listener 2001: 2001 calls port:vcom")
+  add_test(NAME cli_check_clash COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/synthmodem2.ini --log debug)
+  set_tests_properties(cli_check_clash PROPERTIES WILL_FAIL TRUE)
   add_test(NAME cli_check_external COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/contrib/external-modem.ini)
   set_tests_properties(cli_check cli_check_external PROPERTIES PASS_REGULAR_EXPRESSION "configuration OK")
 endif()

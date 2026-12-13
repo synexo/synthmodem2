@@ -271,9 +271,12 @@ int main(void)
     CHECK(run_until(&h, NULL, "NO CARRIER", 30));
     CHECK(!sm2_port_offhook(lport));
 
-    /* a caller who gives up while it rings */
+    /* a caller who gives up while it rings; caller ID shows its address */
+    CHECK(run_until(&h, "AT+VCID=1\r", "OK", 2));
     CHECK(caller_call(&c1, loop, lport_no) == 0);
     CHECK(run_until(&h, NULL, "RING", 5));
+    CHECK(run_until(&h, NULL, "NAME = 127.0.0.1", 5));
+    CHECK(strstr(h.seen, "NMBR = O\r\n") != NULL);
     caller_hangup(&c1);
     wait_ms(&h, 500);
     CHECK(run_until(&h, "ATA\r", "NO CARRIER", 5));

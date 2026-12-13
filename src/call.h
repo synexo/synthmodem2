@@ -64,6 +64,9 @@ struct sm2_end {
     const char *term;      /* caller: the terminal type to tell telnet hosts */
     int analog;            /* a real modem on an analog line (a sound card):
                               the modems we run against it leave out V.90 */
+    /* caller: who is calling, for caller ID.  NULL or "" unknown; the
+     * number may be "P", withheld.  Read once, when it dials. */
+    const char *cid_number, *cid_name;
 };
 
 /* A tap sees every block of an audio call, and may change it.  While the
@@ -96,6 +99,9 @@ int         sm2_call_is_data(const sm2_call *c);
 int         sm2_call_id(const sm2_call *c);
 const char *sm2_call_number(const sm2_call *c);         /* as dialled */
 sm2_end    *sm2_call_caller(const sm2_call *c);         /* NULL once it left */
+/* Caller ID: the caller's number and name as it dialled ("" unknown). */
+const char *sm2_call_cid_number(const sm2_call *c);
+const char *sm2_call_cid_name(const sm2_call *c);
 sm2_end    *sm2_call_answerer(const sm2_call *c);
 /* 0 on success, -1 when the call has SM2_CALL_MAX_TAPS already. */
 int         sm2_call_add_tap(sm2_call *c, const sm2_tap *t);

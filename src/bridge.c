@@ -29,6 +29,7 @@ typedef struct {
     int conn_gone, drain;
     sm2_ppp *ppp;
     int polls, tail;
+    char cid_name[24];       /* caller: its network address, shown as the caller's name */
 } bridge;
 
 static void bridge_free(bridge *b)
@@ -342,6 +343,15 @@ sm2_end *sm2_bridge_caller(sm2_loop *loop, sm2_conn *conn, int bypass, int *coun
     b = alloc(B_CALLER, tag, count);
     b->conn = conn;
     b->end.bypass = bypass;
+    {
+        /* caller ID: no number, and the address (without its port) as the name */
+        char a[64], *colon;
+        snprintf(a, sizeof a, "%s", sm2_conn_peer(conn));
+        colon = strrchr(a, ':');
+        if (colon && a[0] != '[') *colon = 0;
+        if (strlen(a) <= 15) snprintf(b->cid_name, sizeof b->cid_name, "%.23s", a);
+        b->end.cid_name = b->cid_name;
+    }
     set_sink(b);
     return &b->end;
 }

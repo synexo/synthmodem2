@@ -221,7 +221,15 @@ static int wait_fake(const char *a, const char *b, int secs)
     return 0;
 }
 
+static void fake_invite_from(int bport, const char *number, const char *callid, const char *media,
+                             const char *from, const char *extra);
 static void fake_invite(int bport, const char *number, const char *callid, const char *media)
+{
+    fake_invite_from(bport, number, callid, media, "<sip:tester@127.0.0.1>", "");
+}
+
+static void fake_invite_from(int bport, const char *number, const char *callid, const char *media,
+                             const char *from, const char *extra)
 {
     char body[512], out[2048];
     sm2_addr to;
@@ -234,10 +242,10 @@ static void fake_invite(int bport, const char *number, const char *callid, const
     snprintf(out, sizeof out,
         "INVITE sip:%s@127.0.0.1:%d SIP/2.0\r\n"
         "Via: SIP/2.0/UDP 127.0.0.1:%d;branch=z9hG4bK%s;rport\r\n"
-        "Max-Forwards: 70\r\nFrom: <sip:tester@127.0.0.1>;tag=t1\r\nTo: <sip:%s@127.0.0.1>\r\n"
-        "Call-ID: %s\r\nCSeq: 1 INVITE\r\nContact: <sip:tester@127.0.0.1:%d>\r\n"
+        "Max-Forwards: 70\r\nFrom: %s;tag=t1\r\nTo: <sip:%s@127.0.0.1>\r\n"
+        "Call-ID: %s\r\nCSeq: 1 INVITE\r\nContact: <sip:tester@127.0.0.1:%d>\r\n%s"
         "Content-Type: application/sdp\r\nContent-Length: %d\r\n\r\n%s",
-        number, bport, F.port, callid, number, callid, F.port, bl, body);
+        number, bport, F.port, callid, from, number, callid, F.port, extra, bl, body);
     sm2_udp_send(F.s, out, (int)strlen(out), &to);
 }
 
@@ -330,7 +338,7 @@ int main(void)
         "[service echo]\nnodes = 1\n"
         "[phonebook]\n5551234 = echo\n2 = port:bbs\n3 = port:quiet\n"
         "[port bbs]\ninit = S0=1+MS=V22B\n"
-        "[port quiet]\n", "b", err, sizeof err) == 0);
+        "[port quiet]\ninit = +VCID=1\n", "b", err, sizeof err) == 0);
     pb = sm2_phonebook_new(cb, err, sizeof err);
     xb = sm2_exchange_new(loop, pb, cb, err, sizeof err);
     CHECK(xb != NULL);
@@ -349,7 +357,7 @@ int main(void)
         "5551234 = sip:5551234@127.0.0.1:%d\n"
         "9 = sip:5551234@b\n"
         "* = sip:%%s@127.0.0.1:%d\n"
-        "[port a]\ninit = +MS=V22B\n"
+        "[port a]\ninit = +MS=V22B\ncaller_number = 555-7777\ncaller_name = ALICE\n"
         "[port a2]\ninit = +MS=V22B\n"
         "[port da]\nbypass = yes\n", bport, F.port, bport, bport);
     CHECK(sm2_cfg_load_string(ca, conf, "a", err, sizeof err) == 0);
@@ -384,6 +392,17 @@ int main(void)
     hang_up(2);
     CHECK(run_until(&H[0], NULL, "NO CARRIER", 30));
     CHECK(idle(xa, xb));
+
+    /* ---- caller ID across SIP: the From header carries a's number and name ---- */
+    h_clear(&H[0]); h_clear(&H[3]);
+    type(0, "ATDT3\r");
+    CHECK(run_until(&H[3], NULL, "NAME = ALICE", 20));
+    CHECK(seen(3, "NMBR = 5557777\r\n"));
+    type(3, "ATA\r");
+    CHECK(run_both(0, "CONNECT 2400", 3, "CONNECT 2400", 40));
+    hang_up(0);
+    CHECK(idle(xa, xb));
+    CHECK(run_until(&H[3], "ATH\r", "OK", 5));
 
     /* ---- numbers that go nowhere ---- */
     CHECK(run_until(&H[0], "ATDT7\r", "NO CARRIER", 15));        /* B says 404 */
@@ -463,6 +482,37 @@ int main(void)
         fake_request(bport, "CANCEL", "3", "cancel-1", NULL, 1);
         CHECK(wait_fake("SIP/2.0 487", "SIP/2.0 200", 5));
         fake_request(bport, "ACK", "3", "cancel-1", "x", 1);
+        CHECK(idle(xa, xb));
+
+        /* caller ID from what the caller says: a display name, an asserted
+         * identity, and a caller who withholds its number */
+        f->n = 0;
+        h_clear(&H[3]);
+        fake_invite_from(bport, "3", "cid-1", "0", "\"Bob \\\"B\\\" Smith\" <sip:+1-555-000-1111@127.0.0.1>", "");
+        CHECK(run_until(&H[3], NULL, "NAME = ", 10));
+        CHECK(seen(3, "NMBR = +15550001111\r\nNAME = Bob B Smith\r\n"));
+        fake_request(bport, "CANCEL", "3", "cid-1", NULL, 1);
+        CHECK(wait_fake("SIP/2.0 487", NULL, 5));
+        fake_request(bport, "ACK", "3", "cid-1", "x", 1);
+        CHECK(idle(xa, xb));
+        f->n = 0;
+        h_clear(&H[3]);
+        fake_invite_from(bport, "3", "cid-2", "0", "<sip:trunk@127.0.0.1>",
+                         "P-Asserted-Identity: \"Carol\" <tel:+442079460000>\r\n");
+        CHECK(run_until(&H[3], NULL, "NAME = ", 10));
+        CHECK(seen(3, "NMBR = +442079460000\r\nNAME = Carol\r\n"));
+        fake_request(bport, "CANCEL", "3", "cid-2", NULL, 1);
+        CHECK(wait_fake("SIP/2.0 487", NULL, 5));
+        fake_request(bport, "ACK", "3", "cid-2", "x", 1);
+        CHECK(idle(xa, xb));
+        f->n = 0;
+        h_clear(&H[3]);
+        fake_invite_from(bport, "3", "cid-3", "0", "\"Anonymous\" <sip:anonymous@anonymous.invalid>", "");
+        CHECK(run_until(&H[3], NULL, "NAME = ", 10));
+        CHECK(seen(3, "NMBR = P\r\nNAME = P\r\n"));
+        fake_request(bport, "CANCEL", "3", "cid-3", NULL, 1);
+        CHECK(wait_fake("SIP/2.0 487", NULL, 5));
+        fake_request(bport, "ACK", "3", "cid-3", "x", 1);
         CHECK(idle(xa, xb));
 
         /* a stranger's method, OPTIONS, and a scanner */

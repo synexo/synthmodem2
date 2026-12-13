@@ -43,6 +43,7 @@ endif()
 add_library(sm2core STATIC
   src/audio.c
   src/bridge.c
+  src/callerid.c
   src/config.c
   src/conn.c
   src/dtmf.c

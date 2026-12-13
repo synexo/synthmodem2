@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include "callerid.h"
 #include "exchange.h"
 #include "log.h"
 #include "port.h"
@@ -40,6 +42,10 @@ struct sm2_port {
     int dialing;             /* playing the dial tone and DTMF before the call */
     sm2_dialer dialer;
     char number[128];
+    /* caller ID: who this port is when it calls, and what it shows when rung */
+    char cid_number[24], cid_name[24];
+    int rings_heard;
+    long long cid_at;        /* when to show the caller's ID; 0 none */
     sm2_tone local;          /* the busy tone, played off the line */
     int local_blocks;
     float local_gain;
@@ -133,7 +139,27 @@ static int e_room(sm2_end *e)
     return p->dte.room ? p->dte.room(p->dte.ctx) : 1 << 20;
 }
 
-static void e_ring(sm2_end *e) { sm_hayes_ring(((sm2_port *)e)->h); }   /* S0 may answer here */
+/* Caller ID comes between the first and second ring, as on a phone line:
+ * the first ring burst lasts 2 s and the message follows half a second on. */
+#define CID_MS 2500
+
+static void e_ring(sm2_end *e)
+{
+    sm2_port *p = (sm2_port *)e;
+    if (++p->rings_heard == 1) p->cid_at = sm2_loop_now(p->loop) + CID_MS;
+    sm_hayes_ring(p->h);     /* S0 may answer here */
+}
+
+static void show_caller_id(sm2_port *p)
+{
+    sm2_call *c = p->end.call;
+    time_t t = time(NULL);
+    struct tm *tm = localtime(&t);
+    p->cid_at = 0;
+    if (!c || sm2_call_state_of(c) != SM2_CALL_RINGING || !tm) return;
+    sm_hayes_caller_id(p->h, sm2_call_cid_number(c), sm2_call_cid_name(c),
+                       tm->tm_mon + 1, tm->tm_mday, tm->tm_hour, tm->tm_min);
+}
 
 static void e_answered(sm2_end *e)
 {
@@ -146,6 +172,7 @@ static void e_ended(sm2_end *e, sm2_end_why why)
 {
     sm2_port *p = (sm2_port *)e;
     p->data_up_pending = 0;
+    p->cid_at = 0;
     stop_listening(p);
     if (why == SM2_END_BUSY && !p->bypass && sm2_exchange_tones(p->x)) {
         p->local_gain = gain_now(p);     /* as the line was heard: before BUSY puts it on hook */
@@ -164,6 +191,8 @@ static int offer(void *ctx, sm2_call *c, sm2_end **end)
     if (p->end.call || sm_hayes_offhook(p->h)) return SM2_END_BUSY;
     *end = &p->end;
     p->carrier = 0;
+    p->rings_heard = 0;
+    p->cid_at = 0;
     listen_to(p, c);
     return 0;
 }
@@ -253,7 +282,8 @@ static void tick(void *ctx, long long now)
     sm2_port *p = (sm2_port *)ctx;
     sm2_call *c = p->end.call;
     float out[SM_BLOCK], in[SM_BLOCK];
-    (void)now;
+
+    if (p->cid_at && now >= p->cid_at) show_caller_id(p);
 
     if (p->local_blocks > 0) {
         memset(out, 0, sizeof out);
@@ -317,12 +347,27 @@ sm2_port *sm2_port_new(sm2_exchange *x, const char *name, const sm2_cfg *cfg,
         rings = (int)sm2_cfg_get_int(cfg, section, "rings", 10, &bad);
         if (bad || rings < 1) { snprintf(err, (size_t)errlen, "[%s] rings: a number from 1", section); goto fail; }
         snprintf(p->term, sizeof p->term, "%s", sm2_cfg_get(cfg, section, "term", "ANSI"));
+        v = sm2_cfg_get(cfg, section, "caller_number", "");
+        if (sm2_cid_number_ok(v) < 0) {
+            snprintf(err, (size_t)errlen, "[%s] caller_number: digits (with + * #), or P to withhold it", section);
+            goto fail;
+        }
+        if (!strcmp(v, "P")) strcpy(p->cid_number, "P");
+        else sm2_cid_number_from(p->cid_number, sizeof p->cid_number, v);
+        v = sm2_cfg_get(cfg, section, "caller_name", "");
+        if (sm2_cid_name_ok(v) < 0) {
+            snprintf(err, (size_t)errlen, "[%s] caller_name: up to 15 plain characters", section);
+            goto fail;
+        }
+        snprintf(p->cid_name, sizeof p->cid_name, "%s", v);
     }
     p->end.ops = &END_OPS;
     p->end.name = p->name;
     p->end.bypass = p->bypass;
     p->end.max_rings = rings;
     p->end.term = p->term;
+    p->end.cid_number = p->cid_number;
+    p->end.cid_name = p->cid_name;
     a.offer = offer;
     a.ctx = p;
     if (sm2_exchange_add_port(x, p->name, &a)) {

@@ -21,7 +21,7 @@
 #include "test.h"
 #include "harness.h"
 
-static harness H[4];
+static harness H[5];
 
 static int seen(int i, const char *s) { return strstr(H[i].seen, s) != NULL; }
 
@@ -74,7 +74,7 @@ int main(void)
     sm2_phonebook *pa, *pb;
     sm2_exchange *xa, *xb;
     sm2_loop *loop;
-    sm2_port *a, *a2, *da, *bbs;
+    sm2_port *a, *a2, *da, *bbs, *quiet;
     char err[300], conf[1024];
     int port;
 
@@ -86,8 +86,9 @@ int main(void)
     CHECK(sm2_cfg_load_string(cb,
         "[peer]\nlisten = 127.0.0.1:0\n"
         "[service echo]\nnodes = 1\n"
-        "[phonebook]\n5551234 = echo\n2 = port:bbs\n"
-        "[port bbs]\ninit = S0=1+MS=V22B\n", "b", err, sizeof err) == 0);
+        "[phonebook]\n5551234 = echo\n2 = port:bbs\n6 = port:quiet\n"
+        "[port bbs]\ninit = S0=1+MS=V22B\n"
+        "[port quiet]\ninit = +VCID=1;+MS=V22B\n", "b", err, sizeof err) == 0);
     pb = sm2_phonebook_new(cb, err, sizeof err);
     xb = sm2_exchange_new(loop, pb, cb, err, sizeof err);
     CHECK(xb != NULL);
@@ -102,9 +103,10 @@ int main(void)
         "2 = peer:127.0.0.1:%d\n"
         "3 = peer:127.0.0.1:%d\n"
         "4 = peer:127.0.0.1:1\n"
+        "6 = peer:127.0.0.1:%d\n"
         "[port a]\ninit = +MS=V22B\n"
-        "[port a2]\ninit = +MS=V22B\n"
-        "[port da]\nbypass = yes\n", port, port, port);
+        "[port a2]\ninit = +MS=V22B\ncaller_number = 5550199\ncaller_name = OTHER MACHINE\n"
+        "[port da]\nbypass = yes\n", port, port, port, port);
     CHECK(sm2_cfg_load_string(ca, conf, "a", err, sizeof err) == 0);
     pa = sm2_phonebook_new(ca, err, sizeof err);
     xa = sm2_exchange_new(loop, pa, ca, err, sizeof err);
@@ -116,6 +118,7 @@ int main(void)
     a2 = mkport(xa, ca, 1, "a2");
     bbs = mkport(xb, cb, 2, "bbs");
     da = mkport(xa, ca, 3, "da");
+    quiet = mkport(xb, cb, 4, "quiet");
 
     /* ---- A's port calls B's echo, across the line ---- */
     CHECK(run_until(&H[0], "ATDT5551234\r", "CONNECT 2400", 40));
@@ -140,6 +143,17 @@ int main(void)
     CHECK(run_until(&H[0], NULL, "NO CARRIER", 30));
     CHECK(!sm2_port_offhook(a));
     CHECK(idle(xa, xb));
+
+    /* ---- caller ID across the line ---- */
+    h_clear(&H[1]); h_clear(&H[4]);
+    type(1, "ATDT6\r");
+    CHECK(run_until(&H[4], NULL, "NAME = ", 20));
+    CHECK(seen(4, "NMBR = 5550199\r\nNAME = OTHER MACHINE\r\n"));
+    type(4, "ATA\r");
+    CHECK(run_both(1, "CONNECT 2400", 4, "CONNECT 2400", 40));
+    hang_up(1);
+    CHECK(idle(xa, xb));
+    CHECK(run_until(&H[4], "ATH\r", "OK", 5));
 
     /* ---- numbers that go nowhere ---- */
     CHECK(run_until(&H[0], "ATDT3\r", "NO CARRIER", 15));        /* B does not know 3 */
@@ -171,6 +185,7 @@ int main(void)
     sm2_port_free(a2);
     sm2_port_free(da);
     sm2_port_free(bbs);
+    sm2_port_free(quiet);
     sm2_exchange_free(xa);
     sm2_exchange_free(xb);
     sm2_loop_free(loop);

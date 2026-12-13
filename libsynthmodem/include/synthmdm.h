@@ -232,6 +232,14 @@ sm_i32    sm_hayes_dte_room(const sm_hayes *h);
 int       sm_hayes_cts(const sm_hayes *h);
 /* Line progress, from the application. */
 void      sm_hayes_ring(sm_hayes *h);          /* an incoming ring cycle  */
+/* Caller ID, as the line delivered it between the first and second ring.
+ * Shown to the DTE under AT+VCID=1 (DATE, TIME, NMBR, NAME lines) or
+ * AT+VCID=2 (the MDMF message in hex); nothing under +VCID=0 or off hook.
+ * number: digits, "P" private or "O" unavailable (NULL or "" is "O");
+ * name: up to 15 characters, "P", "O", or NULL or "" for none.  The date
+ * and time are the local ones of the call. */
+void      sm_hayes_caller_id(sm_hayes *h, const char *number, const char *name,
+                             int month, int day, int hour, int minute);
 /* DTR (circuit 108/2) from the DTE; assumed on until first called.  A drop
  * acts per AT&D: 0 ignore, 1 to command mode, 2 hang up (the default),
  * 3 hang up and reset as ATZ.  While it is off, S0 does not auto-answer. */

@@ -1,0 +1,19 @@
+~b
+ATS0?
+~w 000
+~a
+ATDT1
+~b
+~w RING
+ATA
+~w CONNECT 56000
+~a
+~w CONNECT 56000
+~b
+~+
+~w OK
+ATH
+~w OK
+~a
+~w NO CARRIER
+~q

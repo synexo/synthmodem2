@@ -1,0 +1,70 @@
+libsynthmodem — third-party notices
+===================================
+
+libsynthmodem is a C port of the SynthLink JavaScript modem, Copyright (C) 2026
+Joseph Quinn, distributed under the GNU General Public License version 3 or
+later. The Hayes AT command layer (src/hayes.c) and the tools are new to this
+port, under the same licence.
+
+The components below are separately authored. Their notices must travel with
+any redistribution, and each file named here carries its own in its header.
+
+
+spandsp — V.22/V.22bis receive, V.8 sequencer, coherent FSK
+-----------------------------------------------------------
+
+Copyright (C) 2003-2009 Steve Underwood <steveu@coppice.org>
+Upstream: https://github.com/freeswitch/spandsp
+
+The following files are C ports of SynthLink's JavaScript ports of spandsp C
+sources, which are licensed under the GNU Lesser General Public License
+version 2.1:
+
+  src/v22dem.c   V22Demodulator.js, from src/v22bis_rx.c
+  src/v22tab.c   V22RxRRC.js, from src/v22bis_rx_1200_rrc.h and
+                 src/v22bis_rx_2400_rrc.h
+  src/v8.c       V8Sequencer.js, from src/v8.c (the sequencer only)
+  src/fsk.c      FskCommon.js, from src/fsk.c (the coherent FSK demodulator only)
+
+They are distributed here under GPL-3.0-or-later, as permitted by LGPL-2.1
+section 3. The original works remain LGPL-2.1 upstream.
+
+
+BinModem — V.32bis trellis, echo canceller, V.34 equaliser solve, pre-emphasis
+and encoder options, V.32 retrain, data-mode resync, V.42 error control and
+V.42bis/V.44 compression, V.90 impairment learning
+-----------------------------------------------------------------------------
+
+Copyright the BinModem authors
+Upstream: https://github.com/CasualArclamp/BinModem
+Ported (through SynthLink's JavaScript) from the fork
+https://github.com/synexo/BinModem at commit
+623f935e28fe6de3a8a4f41492feb46e1bb86c3a. Licensed under the GNU General Public
+License version 3 or later.
+
+  src/v90map.c    V90Dil.js: the DIL design, its analysis, the constellations
+                  chosen from it and Table 15's limits, from
+                  crates/datapump/src/v90/dil.rs and mod.rs
+  src/v32.c       V32bis.js's convEncode and Viterbi decoder, from
+                  crates/datapump/src/v32/trellis.rs; with V32.js, the measure of
+                  unsatisfactory reception and the rates a retrain then offers,
+                  from crates/datapump/src/v32/startup.rs
+  src/v32sup.c    Resync.js: the loss watch and the dense resync after a step in
+                  the far signal, from crates/dsp/src/qam/resync.rs and
+                  qam/mod.rs
+  src/v34rx.c     V34.js: the receive equaliser's least-squares solve on PP, the
+                  raw S-to-S-bar detector and the solved equaliser's reuse, from
+                  crates/datapump/src/v34/receiver.rs
+  src/v34.c       V34.js: the transmit pre-emphasis, from
+                  crates/datapump/src/v34/qam.rs
+  src/v34map.c    V34Mapper.js: the 16-, 32- and 64-state trellis codes, the
+                  exact energies Theta divides by and Table 11 as the encoder runs
+                  it, from crates/datapump/src/v34/trellis.rs and data.rs
+  src/echo.c      EchoCanceller.js: the echo canceller's structure and constants,
+                  from crates/dsp/src/echo.rs and crates/datapump/src/v32/startup.rs
+  src/ec.c, src/ec_link.c, src/ec_lapm.c, src/ec_comp.c, src/ec_int.h
+                  V.42 error control and V.42bis/V.44 compression (SynthLink's
+                  vendor/src/ec), from crates/ec/src: stack.rs, bits.rs,
+                  frame.rs, hdlc.rs, detect.rs, lapm.rs, xid.rs, v42bis/ and
+                  v44/. SynthLink's ErrorControl.js, also in src/ec.c, is not
+                  derived.

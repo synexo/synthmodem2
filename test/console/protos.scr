@@ -1,0 +1,213 @@
+#args: --echo
+# every carrier through +MS, against an answerer on factory settings
+AT+MS=V90
+~w OK
+ATDT1
+~w CONNECT 56000
+ping V90
+~w ping V90
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V34
+~w OK
+ATDT1
+~w CONNECT 33600
+ping V34
+~w ping V34
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V32B
+~w OK
+ATDT1
+~w CONNECT 14400
+ping V32B
+~w ping V32B
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V32
+~w OK
+ATDT1
+~w CONNECT 9600
+ping V32
+~w ping V32
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V22B
+~w OK
+ATDT1
+~w CONNECT 2400
+ping V22B
+~w ping V22B
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V22
+~w OK
+ATDT1
+~w CONNECT 1200
+ping V22
+~w ping V22
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V23C
+~w OK
+ATDT1
+~w CONNECT 1200
+ping V23C
+~w ping V23C
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V21
+~w OK
+ATDT1
+~w CONNECT 300
+ping V21
+~w ping V21
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V32B,0
+~w OK
+ATDT1
+~w CONNECT 14400
+ping V32B,0
+~w ping V32B,0
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V32,0
+~w OK
+ATDT1
+~w CONNECT 9600
+ping V32,0
+~w ping V32,0
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V22B,0
+~w OK
+ATDT1
+~w CONNECT 2400
+ping V22B,0
+~w ping V22B,0
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V22,0
+~w OK
+ATDT1
+~w CONNECT 1200
+ping V22,0
+~w ping V22,0
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V23C,0
+~w OK
+ATDT1
+~w CONNECT 1200
+ping V23C,0
+~w ping V23C,0
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V21,0
+~w OK
+ATDT1
+~w CONNECT 300
+ping V21,0
+~w ping V21,0
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V34,1,300,26400
+~w OK
+ATDT1
+~w CONNECT 26400
+ping V34,1,300,26400
+~w ping V34,1,300,26400
+~+
+~w OK
+ATH
+~w OK
+~s 1
+AT+MS=V90,1,300,44000
+~w OK
+ATDT1
+~w CONNECT 44000
+ping V90,1,300,44000
+~w ping V90,1,300,44000
+~+
+~w OK
+ATH
+~w OK
+~s 1
+~b
+AT+MS=B103
+~a
+AT+MS=B103
+~w OK
+ATDT1
+~w CONNECT 300
+ping B103
+~w ping B103
+~+
+~w OK
+ATH
+~w OK
+~s 1
+~b
+ATZ
+~a
+~b
+AT+MS=V29
+~a
+AT+MS=V29
+~w OK
+ATDT1
+~w CONNECT 9600
+ping V29
+~w ping V29
+~+
+~w OK
+ATH
+~w OK
+~s 1
+~b
+ATZ
+~a
+~q

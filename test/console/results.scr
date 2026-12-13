@@ -1,0 +1,33 @@
+ATV0
+~w 0
+ATX9
+~w 4
+ATQ1
+ATE0
+ATZ
+~w 0
+ATV1E1
+~w OK
+AT+MS=V34,0
+~w ERROR
+AT+MS=B103,1
+~w ERROR
+AT+MS=V90,1,300,20000
+~w ERROR
+AT+MS=?
+~w V90),(0,1)
+AT+ES=3,0,2;+ES?
+~w +ES: 3,0,2
+AT+DS=0;+DS44=0;+DS?;+DS44?
+~w +DS44: 0
+AT&F&V
+~w +MS: V90,1,300,56000
+ATS7=5
+~w OK
+ATS7?
+~w 005
+BOGUS
+~w ERROR
+AT+GMR
+~w libsynthmodem
+~q

@@ -1,0 +1,17 @@
+ATX4
+~b
+ATS7=8DT2
+~a
+~s 0.5
+ATDT1
+~w BUSY
+~b
+~w NO CARRIER
+~a
+ATX0S7=5DT1
+~w NO CARRIER
+ATX4DT1
+~s 1
+abort
+~w NO CARRIER
+~q

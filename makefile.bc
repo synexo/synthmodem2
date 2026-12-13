@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Joseph Quinn (SynthLink, JavaScript original)
+#
+# libsynthmodem - Borland C++ 3.1 to 4.52 MAKE, for DOS.  From an empty build
+# directory:
+#
+#   make -f ..\makefile.bc              16-bit real mode, large model: V.21,
+#                                       Bell 103, V.23, V.22, V.22bis, V.29
+#   make -f ..\makefile.bc -DPHARLAP    16-bit protected mode under the Phar Lap
+#                                       286|DOS-Extender (bcc286): every protocol
+#
+# BC= and PL= name the Borland and Phar Lap directories when they are not
+# C:\BC45 and C:\RUN286 (make -DPHARLAP -DBC=D:\BC45 -DPL=D:\RUN286).
+# The compiler's options go in a TURBOC.CFG written here, because DOS cuts a
+# command line at 127 characters; it replaces the one in the compiler's own
+# directory, so it names that directory's INCLUDE and LIB itself.
+
+!ifndef BC
+BC = C:\BC45
+!endif
+!ifndef PL
+PL = C:\RUN286
+!endif
+
+!ifdef PHARLAP
+# bcc286 takes the model on its own command line, and links for the extender
+CC = bcc286 -ml
+MODEL =
+DEFS = -DSM_DOSX
+LIBDIRS = $(BC)\LIB;$(PL)\BC4\LIB
+LINKOPT = -stack=16384
+!else
+CC = bcc
+MODEL = -ml
+DEFS =
+LIBDIRS = $(BC)\LIB
+LINKOPT =
+!endif
+
+OBJS = ec.obj ec_comp.obj ec_lapm.obj ec_link.obj echo.obj fsk.obj hayes.obj \
+       hshake.obj modem.obj protos.obj smcore.obj v22.obj v22dem.obj \
+       v22tab.obj v29.obj v32.obj v32sup.obj v34.obj v34map.obj v34rx.obj \
+       v8.obj v90.obj v90map.obj
+
+.path.c = ..\src
+
+.c.obj:
+	$(CC) -c $<
+
+all: turboc.cfg synthmdm.lib smcons.exe smtest.exe
+
+turboc.cfg: ..\makefile.bc
+	copy &&|
+$(MODEL) -O2 -d -w-stu -w-pia -w-sig -w-ccc -w-rch -w-par -w-aus
+-I..\include;..\src;$(BC)\INCLUDE
+-L$(LIBDIRS)
+$(DEFS)
+| turboc.cfg
+
+$(OBJS): turboc.cfg
+
+# Borland C++ 4.52's -O2 miscompiles v34.c: the V.34 call falls apart after
+# INFO1a (found in DOSBox; -Od, or any other compiler, is right).
+v34.obj: ..\src\v34.c turboc.cfg
+	$(CC) -Od -c ..\src\v34.c
+
+synthmdm.lib: $(OBJS)
+	if exist synthmdm.lib del synthmdm.lib
+	tlib synthmdm.lib @&&|
++ec.obj &
++ec_comp.obj &
++ec_lapm.obj &
++ec_link.obj &
++echo.obj &
++fsk.obj &
++hayes.obj &
++hshake.obj &
++modem.obj &
++protos.obj &
++smcore.obj &
++v22.obj &
++v22dem.obj &
++v22tab.obj &
++v29.obj &
++v32.obj &
++v32sup.obj &
++v34.obj &
++v34map.obj &
++v34rx.obj &
++v8.obj &
++v90.obj &
++v90map.obj
+|
+
+smcons.exe: ..\tools\smcons.c synthmdm.lib turboc.cfg
+	$(CC) $(LINKOPT) -esmcons.exe ..\tools\smcons.c synthmdm.lib
+
+smtest.exe: ..\test\smtest.c synthmdm.lib turboc.cfg
+	$(CC) $(LINKOPT) -esmtest.exe ..\test\smtest.c synthmdm.lib
+
+clean:
+	-del *.obj
+	-del *.lib
+	-del *.exe
+	-del turboc.cfg

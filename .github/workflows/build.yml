@@ -1,0 +1,330 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Joseph Quinn (SynthLink, JavaScript original)
+#
+# Manual builds: Actions -> Build -> Run workflow.  Every target builds; Linux
+# and Windows run the test suite too.  Each job uploads its own artifact, and
+# the bundle job packs them per platform with the docs.  Give a release tag to
+# attach the bundles to that GitHub release as well.
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to attach bundles to (blank: artifacts only)"
+        required: false
+        default: ""
+
+jobs:
+  # ==========================================================================
+  # Linux: GCC, static, with the full test suite
+  # ==========================================================================
+  linux-gcc:
+    name: Linux x86_64 (GCC)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Static, so the console runs on any x86_64 Linux without matching glibc.
+      - name: Build
+        run: make LDFLAGS=-static
+
+      - name: Test (C-C calls on every protocol, console scripts)
+        run: make LDFLAGS=-static check
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-linux-gcc
+          path: build/*.log
+
+      - name: Stage
+        run: |
+          mkdir -p dist/bin dist/lib dist/include
+          cp build/smconsole build/smtest build/smpeer build/ecpeer dist/bin/
+          strip dist/bin/*
+          cp build/libsynthmodem.a dist/lib/
+          cp include/synthmdm.h dist/include/
+          file dist/bin/smconsole
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libsynthmodem-linux-x86_64
+          path: dist/
+
+  # A second compiler catches what GCC lets through; test only, no artifact.
+  linux-clang:
+    name: Linux x86_64 (Clang)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang
+        run: sudo apt-get update && sudo apt-get install -y clang
+
+      - name: Build and test
+        run: make CC=clang check
+
+  # ==========================================================================
+  # Windows: MinGW cross-compiled (64- and 32-bit)
+  # ==========================================================================
+  windows-mingw:
+    name: Windows ${{ matrix.arch }} (MinGW cross-compile)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [x86_64, i686]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y mingw-w64
+
+      # -static drops the libgcc/winpthread DLLs the .exe would otherwise need.
+      - name: Build
+        run: |
+          make CC=${{ matrix.arch }}-w64-mingw32-gcc AR=${{ matrix.arch }}-w64-mingw32-ar \
+               EXE=.exe BUILD=build-win LDFLAGS=-static
+
+      - name: Stage
+        run: |
+          mkdir -p dist/bin dist/lib dist/include
+          cp build-win/*.exe dist/bin/
+          ${{ matrix.arch }}-w64-mingw32-strip dist/bin/*.exe
+          cp build-win/libsynthmodem.a dist/lib/
+          cp include/synthmdm.h dist/include/
+          file dist/bin/smconsole.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libsynthmodem-windows-${{ matrix.arch }}-mingw
+          path: dist/
+
+  # ==========================================================================
+  # Windows: native MSVC, with the tests run on Windows itself
+  # ==========================================================================
+  windows-msvc:
+    name: Windows x86_64 (MSVC)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      # No project file needed: the library is plain C89, one cl per target.
+      - name: Build
+        shell: cmd
+        run: |
+          mkdir build-msvc
+          cd build-msvc
+          set CLFLAGS=/nologo /O2 /W3 /D_CRT_SECURE_NO_WARNINGS /I..\include /I..\src
+          cl %CLFLAGS% /c ..\src\*.c || exit /b 1
+          lib /nologo /out:synthmodem.lib *.obj || exit /b 1
+          cl %CLFLAGS% ..\tools\smcons.c synthmodem.lib /Fe:smconsole.exe || exit /b 1
+          cl %CLFLAGS% ..\tools\smpeer.c synthmodem.lib /Fe:smpeer.exe || exit /b 1
+          cl %CLFLAGS% ..\test\smtest.c synthmodem.lib /Fe:smtest.exe || exit /b 1
+          cl %CLFLAGS% ..\test\ecpeer.c synthmodem.lib /Fe:ecpeer.exe || exit /b 1
+
+      - name: Test (C-C calls on every protocol)
+        shell: cmd
+        run: build-msvc\smtest.exe all
+
+      # The console's Windows input path (conio, pipes) has its first run here,
+      # so a failure is reported without blocking the build.
+      - name: Test (console scripts)
+        continue-on-error: true
+        shell: bash
+        run: BUILD=build-msvc EXE=.exe sh test/console/run.sh
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-windows-msvc
+          path: build-msvc/*.log
+          if-no-files-found: ignore
+
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p dist/bin dist/lib dist/include
+          cp build-msvc/smconsole.exe build-msvc/smtest.exe build-msvc/smpeer.exe build-msvc/ecpeer.exe dist/bin/
+          cp build-msvc/synthmodem.lib dist/lib/
+          cp include/synthmdm.h dist/include/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libsynthmodem-windows-x86_64-msvc
+          path: dist/
+
+  # ==========================================================================
+  # DOS: Open Watcom, cross-compiled on Linux with makefile.wat
+  # ==========================================================================
+  dos:
+    name: DOS ${{ matrix.name }} (Open Watcom)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          # Real mode, large model: V.21, Bell 103, V.23, V.22, V.22bis, V.29.
+          - name: 16-bit
+            sys: dos16
+            dir: b16
+            artifact: libsynthmodem-dos16
+          # DOS/4GW extender: every protocol.
+          - name: 32-bit
+            sys: dos32
+            dir: b32
+            artifact: libsynthmodem-dos32
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: open-watcom/setup-watcom@v0
+        with:
+          version: "2.0"
+
+      - name: Build
+        run: |
+          export INCLUDE="$WATCOM/h"
+          mkdir ${{ matrix.dir }}
+          cd ${{ matrix.dir }}
+          wmake -h -f ../makefile.wat SYS=${{ matrix.sys }}
+
+      - name: Stage
+        run: |
+          mkdir -p dist/bin dist/lib dist/include
+          cp ${{ matrix.dir }}/smcons.exe ${{ matrix.dir }}/smtest.exe dist/bin/
+          cp ${{ matrix.dir }}/synthmdm.lib dist/lib/
+          cp include/synthmdm.h dist/include/
+          if [ "${{ matrix.sys }}" = dos32 ]; then
+            # The extender has to sit beside the .exe (or on PATH) at run time.
+            d4g=$(find "$WATCOM" -iname dos4gw.exe | head -1)
+            test -n "$d4g" && cp "$d4g" dist/bin/DOS4GW.EXE
+          fi
+          ls -l dist/bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+
+  # ==========================================================================
+  # DOS 16-bit with Borland C++ 4.5x in DOSBox: real mode, and protected mode
+  # under the Phar Lap 286|DOS-Extender with every protocol.  Both are tested
+  # in DOSBox.  The compilers are commercial, so they are not in this
+  # repository: put a zip holding BC45/ and RUN286/ somewhere private and set
+  # the repository secret DOS16_TOOLCHAIN_URL to it (and DOS16_TOOLCHAIN_TOKEN
+  # to a bearer token if the URL needs one).  Without it these jobs only say so.
+  # ==========================================================================
+  dos-borland:
+    name: DOS 16-bit ${{ matrix.name }} (Borland C++)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: real mode
+            mode: real
+            artifact: libsynthmodem-dos16-borland
+          - name: Phar Lap 286
+            mode: pharlap
+            artifact: libsynthmodem-dos16-pharlap
+    env:
+      TOOLCHAIN_URL: ${{ secrets.DOS16_TOOLCHAIN_URL }}
+      TOOLCHAIN_TOKEN: ${{ secrets.DOS16_TOOLCHAIN_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: No toolchain configured
+        if: env.TOOLCHAIN_URL == ''
+        run: echo "::notice::DOS16_TOOLCHAIN_URL is not set; the Borland builds are skipped."
+
+      - name: Fetch the toolchain and DOSBox
+        if: env.TOOLCHAIN_URL != ''
+        run: |
+          sudo apt-get update && sudo apt-get install -y dosbox
+          if [ -n "$TOOLCHAIN_TOKEN" ]; then
+            curl -fsSL -H "Authorization: Bearer $TOOLCHAIN_TOKEN" -H "Accept: application/octet-stream" "$TOOLCHAIN_URL" -o tc.zip
+          else
+            curl -fsSL "$TOOLCHAIN_URL" -o tc.zip
+          fi
+          mkdir tc && unzip -q tc.zip -d tc && rm tc.zip
+          bc=$(find tc -maxdepth 5 -type d -name BC45 | head -1)
+          test -n "$bc" || { echo "no BC45 directory in the toolchain zip"; exit 1; }
+          echo "TC=$(dirname "$bc")" >> "$GITHUB_ENV"
+
+      # builds, then runs every protocol's call and the console scripts in DOSBox
+      - name: Build and test
+        if: env.TOOLCHAIN_URL != ''
+        run: sh tools/bcbuild.sh "$TC" out ${{ matrix.mode }}
+
+      - name: Stage
+        if: env.TOOLCHAIN_URL != '' && always()
+        run: |
+          mkdir -p dist/bin dist/lib dist/include dist/logs
+          cp out/*.EXE out/*.DLL dist/bin/ 2>/dev/null || true
+          cp out/SYNTHMDM.LIB dist/lib/ 2>/dev/null || true
+          cp out/*.log dist/logs/ 2>/dev/null || true
+          cp include/synthmdm.h dist/include/
+
+      - if: env.TOOLCHAIN_URL != '' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/
+
+  # ==========================================================================
+  # Bundles: one archive per platform, binaries + library + header + docs
+  # ==========================================================================
+  bundle:
+    name: Bundle
+    needs: [linux-gcc, linux-clang, windows-mingw, windows-msvc, dos, dos-borland]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: libsynthmodem-*
+          path: dist
+
+      - name: Pack
+        run: |
+          VERSION="${{ inputs.release_tag }}"
+          if [ -z "$VERSION" ]; then VERSION="$(git rev-parse --short HEAD)"; fi
+          mkdir -p release
+          for d in dist/libsynthmodem-*; do
+            p=$(basename "$d")
+            name="${p/libsynthmodem-/libsynthmodem-$VERSION-}"
+            mkdir -p "release/$name"
+            cp -r "$d"/. "release/$name/"
+            cp README.md NOTICE "release/$name/"
+            cp LICENSE "release/$name/LICENSE.txt"
+            case "$p" in
+              *linux*) chmod +x "release/$name/bin/"*
+                       tar -czf "release/$name.tar.gz" -C release "$name" ;;
+              *)       (cd release && zip -qr "$name.zip" "$name") ;;
+            esac
+            rm -rf "release/$name"
+          done
+          ls -l release
+
+      # Downloadable from the run's Summary page.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libsynthmodem-bundles
+          path: release/
+
+      - name: Attach to release
+        if: inputs.release_tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          files: |
+            release/*.tar.gz
+            release/*.zip

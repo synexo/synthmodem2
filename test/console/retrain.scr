@@ -1,0 +1,22 @@
+#args: --echo
+AT+MS=V34
+~w OK
+ATDT1
+~w CONNECT 33600
+~+
+~w OK
+ATO1
+~w CONNECT
+data after retrain
+~w data after retrain
+~+
+~w OK
+AT+SMRN=24000
+~w OK
+~s 3
+ATO
+~w CONNECT
+~s 8
+after reneg
+~w after reneg
+~q

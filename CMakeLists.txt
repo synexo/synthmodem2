@@ -196,4 +196,17 @@ if(BUILD_TESTING)
   set_tests_properties(cli_check_clash PROPERTIES WILL_FAIL TRUE)
   add_test(NAME cli_check_external COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/contrib/external-modem.ini)
   set_tests_properties(cli_check cli_check_external PROPERTIES PASS_REGULAR_EXPRESSION "configuration OK")
+
+  # End-to-end: the real program in real time, with the programs around it
+  # (terminals, BBSes, a SIP provider, a PPP client) played by tests/e2e/e2e.py.
+  option(SM2_E2E "run the end-to-end tests (needs Python 3)" ON)
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(SM2_E2E AND Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
+    foreach(s pipe terminal sip_direct sip_provider bbs_network ppp dosbox config_clash)
+      add_test(NAME e2e_${s} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/e2e.py
+               $<TARGET_FILE:synthmodem2> ${s})
+      # one at a time: their modems run in real time and need the CPU
+      set_tests_properties(e2e_${s} PROPERTIES TIMEOUT 200 RESOURCE_LOCK e2e LABELS e2e SKIP_RETURN_CODE 77)
+    endforeach()
+  endif()
 endif()

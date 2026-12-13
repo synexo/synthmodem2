@@ -642,8 +642,15 @@ void sm_hayes_from_dte(sm_hayes *h, const sm_u8 *d, sm_i32 n)
     }
     for (i = 0; i < n; i++) {
         int c = d[i];
-        /* any key aborts a call that is still being set up */
-        if (h->state == HS_DIALING || h->state == HS_TRAINING) { on_hook(h, R_NOCARRIER); h->len = 0; continue; }
+        /* any key aborts a call that is still being set up, but not the LF
+         * (or NUL) that follows the dial command's CR: DOS's ECHO ATDT>COM1
+         * and terminals that send CR LF would otherwise abort every call */
+        if (h->state == HS_DIALING || h->state == HS_TRAINING) {
+            if (c == '\n' || c == h->p.s[4] || c == 0) continue;
+            on_hook(h, R_NOCARRIER);
+            h->len = 0;
+            continue;
+        }
         if (c == h->p.s[3]) {
             if (h->p.echo) out(h, (const char *)&d[i], 1);
             h->line[h->len] = 0; h->len = 0;

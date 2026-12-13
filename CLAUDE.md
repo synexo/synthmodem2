@@ -157,6 +157,15 @@ with Goertzel filters), tones and WAV recording. New lines
 and DTE sides should get a test like them. A TCP connect takes a loop hold
 (`sm2_loop_hold`) so virtual time waits for the network.
 
+`tests/e2e/e2e.py` runs the real program end to end, in real time, with the
+programs around it played by Python's standard library: netcat, a terminal on
+a TCP serial line, telnet BBSes, a SIP provider (digest registrar and
+stateless proxy), network callers and a PPP client; and DOSBox-X itself when
+it is installed (skipped otherwise). Each scenario is a ctest test labelled
+`e2e` (`ctest -L e2e`, or `-LE e2e` to leave them out; `-DSM2_E2E=OFF` drops
+them). `python3 tests/e2e/e2e.py build/synthmodem2 list` names them, and `V=1`
+keeps their logs. A new use case should get a scenario.
+
 CI (`.github/workflows/ci.yml`) runs on pushes to main and on pull requests:
 Linux GCC and Clang with tests, 64-bit ARM on an ARM runner and 32-bit ARM
 under QEMU (both on Ubuntu 22.04, so the binaries run on Raspberry Pi OS

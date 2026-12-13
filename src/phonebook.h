@@ -1,0 +1,57 @@
+/*
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 Joseph Quinn
+ *
+ * Where a dialled number goes.  A target is written as kind:address:
+ *
+ *   echo                      a local softmodem that answers and echoes
+ *   telnet:host[:port]        a telnet host, port 23 by default
+ *   tcp:host:port             a raw TCP socket, no telnet negotiation
+ *   sip:user@host[:port]      a SIP call
+ *   peer:host[:port]          another synthmodem2's audio line, port 6400
+ *   port:name                 another modem port in this server
+ *
+ * The [phonebook] section maps numbers to targets.  A dial string that is not
+ * in the phonebook is read as a target itself, so ATDT bbs.example.com:2323
+ * works as it does in tcpser (a bare host:port, or a name with a dot, is
+ * telnet).
+ */
+#ifndef SM2_PHONEBOOK_H
+#define SM2_PHONEBOOK_H
+
+#include "config.h"
+
+typedef enum {
+    SM2_T_NONE = 0,
+    SM2_T_ECHO,
+    SM2_T_TELNET,
+    SM2_T_TCP,
+    SM2_T_SIP,
+    SM2_T_PEER,
+    SM2_T_PORT
+} sm2_target_kind;
+
+typedef struct {
+    sm2_target_kind kind;
+    char host[256];        /* telnet, tcp, peer; sip: everything after "sip:" */
+    int  port;             /* 0 where the kind has none */
+    char name[64];         /* port: the port's name */
+} sm2_target;
+
+typedef struct sm2_phonebook sm2_phonebook;
+
+const char *sm2_target_kind_name(sm2_target_kind k);
+/* 0 on success, else -1 with why in err. */
+int  sm2_target_parse(const char *s, sm2_target *t, char *err, int errlen);
+/* Writes "kind:address" back, for logs. */
+void sm2_target_format(const sm2_target *t, char *buf, int len);
+
+/* Reads [phonebook]; 0 on success, else -1 with the bad entry in err. */
+sm2_phonebook *sm2_phonebook_new(const sm2_cfg *cfg, char *err, int errlen);
+void           sm2_phonebook_free(sm2_phonebook *pb);
+int            sm2_phonebook_size(const sm2_phonebook *pb);
+/* Resolve a dial string; 0 on success, -1 (err says why) if it goes nowhere. */
+int            sm2_phonebook_lookup(const sm2_phonebook *pb, const char *dial,
+                                    sm2_target *t, char *err, int errlen);
+
+#endif

@@ -1,0 +1,16 @@
+# Build output
+build*/
+b16/
+b32/
+bnt/
+dist/
+release/
+*.o
+*.obj
+*.a
+*.lib
+*.exe
+*.lbc
+*.err
+*.log
+*.zip

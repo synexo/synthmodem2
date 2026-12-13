@@ -13,6 +13,7 @@
 #include <string.h>
 #include "config.h"
 #include "dte.h"
+#include "exchange.h"
 #include "log.h"
 #include "loop.h"
 #include "phonebook.h"
@@ -55,6 +56,7 @@ int main(int argc, char **argv)
     char err[300];
     sm2_cfg *cfg;
     sm2_phonebook *pb = NULL;
+    sm2_exchange *x = NULL;
     sm2_port *ports[MAX_PORTS] = { 0 };
     sm2_dte_stdio *console = NULL;
     sm2_dte *dtes[MAX_PORTS] = { 0 };
@@ -98,6 +100,19 @@ int main(int argc, char **argv)
         if (is_port_section(sm2_cfg_section(cfg, i))) break;
     if (i == sm2_cfg_nsections(cfg)) sm2_cfg_set(cfg, "port console", "dte", "stdio");
 
+    if (check) {
+        for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
+            const char *sec = sm2_cfg_section(cfg, i);
+            if (!strncmp(sec, "listen ", 7)) printf("listener %s: %s calls %s\n", sec + 7,
+                sm2_cfg_get(cfg, sec, "address", "?"), sm2_cfg_get(cfg, sec, "target", "?"));
+            else if (!strncmp(sec, "hunt ", 5)) printf("hunt group %s: %s\n", sec + 5, sm2_cfg_get(cfg, sec, "ports", ""));
+        }
+    } else {
+        g_loop = sm2_loop_new(fast);
+        x = sm2_exchange_new(g_loop, pb, cfg, err, sizeof err);
+        if (!x) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
+    }
+
     for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
         const char *sec = sm2_cfg_section(cfg, i), *dte;
         int stdio;
@@ -111,8 +126,7 @@ int main(int argc, char **argv)
         console_used |= stdio;
         if (nports == MAX_PORTS) { fprintf(stderr, "synthmodem2: too many ports\n"); goto done; }
         if (check) { printf("port %s: dte %s\n", sec + 5, dte); nports++; continue; }
-        if (!g_loop) g_loop = sm2_loop_new(fast);
-        ports[nports] = sm2_port_new(g_loop, sec + 5, pb, cfg, sec, err, sizeof err);
+        ports[nports] = sm2_port_new(x, sec + 5, cfg, sec, err, sizeof err);
         if (!ports[nports]) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
         nports++;
         if (stdio) {
@@ -144,6 +158,7 @@ done:
     sm2_dte_stdio_free(console);
     for (i = 0; i < MAX_PORTS; i++) sm2_dte_free(dtes[i]);
     if (!check) for (i = 0; i < nports; i++) sm2_port_free(ports[i]);
+    sm2_exchange_free(x);
     sm2_loop_free(g_loop);
     sm2_phonebook_free(pb);
     sm2_cfg_free(cfg);

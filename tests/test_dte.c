@@ -84,6 +84,7 @@ int main(void)
     sm2_phonebook *pb;
     sm2_loop *loop;
     sm2_port *port;
+    sm2_exchange *x;
     sm2_dte *d;
     client_t a, b;
     char err[300];
@@ -94,9 +95,10 @@ int main(void)
     loop = sm2_loop_new(1);
     sm2_cfg_load_string(cfg, "[phonebook]\n1 = echo\n", "t", err, sizeof err);
     pb = sm2_phonebook_new(cfg, err, sizeof err);
+    x = sm2_exchange_new(loop, pb, cfg, err, sizeof err);
 
     /* ---- TCP DTE ---- */
-    port = sm2_port_new(loop, "dosbox", pb, cfg, NULL, err, sizeof err);
+    port = sm2_port_new(x, "dosbox", cfg, NULL, err, sizeof err);
     d = sm2_dte_open(loop, port, "tcp:127.0.0.1:0", cfg, NULL, err, sizeof err);
     CHECK(d != NULL);
     if (!d) { fprintf(stderr, "%s\n", err); return TEST_DONE(); }
@@ -131,7 +133,7 @@ int main(void)
         char link[64], got[256];
         int fd, n = 0, i;
         snprintf(link, sizeof link, "/tmp/sm2test-%ld", (long)getpid());
-        port = sm2_port_new(loop, "pty", pb, cfg, NULL, err, sizeof err);
+        port = sm2_port_new(x, "pty", cfg, NULL, err, sizeof err);
         d = sm2_dte_open(loop, port, (snprintf(got, sizeof got, "pty:%s", link), got), cfg, NULL, err, sizeof err);
         CHECK(d != NULL);
         if (d) {
@@ -156,6 +158,7 @@ int main(void)
     }
 #endif
 
+    sm2_exchange_free(x);
     sm2_loop_free(loop);
     sm2_phonebook_free(pb);
     sm2_cfg_free(cfg);

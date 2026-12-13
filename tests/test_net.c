@@ -11,7 +11,9 @@
  *   - the same call with bypass on: a data call, no audio;
  *   - a caller from the network rings the port, ATA answers with modem
  *     audio, data both ways, a second caller hears BUSY;
- *   - the same with bypass and auto-answer.
+ *   - the same with bypass and auto-answer;
+ *   - a multi-node BBS: a listener whose callers hunt over two ports, two
+ *     callers at once, each answered by its own node.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -155,6 +157,7 @@ int main(void)
     static caller_t c1, c2;
     sm2_cfg *c = sm2_cfg_new();
     sm2_phonebook *pb;
+    sm2_exchange *x;
     sm2_loop *loop;
     sm2_port *port, *bport, *lport;
     char err[300], cfgtext[600], dial[64];
@@ -188,14 +191,21 @@ int main(void)
              "2 = telnet:127.0.0.1:%d\n"
              "[port audio]\n"
              "[port bypass]\nbypass = yes\nspeed = 19200\n"
-             "[port line]\nlisten = 127.0.0.1:0\n", bbs_port, dead_port);
+             "[port line]\nlisten = 127.0.0.1:0\n"
+             "[hunt nodes]\nports = node1 node2\n"
+             "[listen bbs]\naddress = 127.0.0.1:0\ntarget = hunt:nodes\n"
+             "[port node1]\ninit = S0=1+MS=V22B\n"
+             "[port node2]\ninit = S0=1+MS=V22B\n", bbs_port, dead_port);
     CHECK(sm2_cfg_load_string(c, cfgtext, "t", err, sizeof err) == 0);
     pb = sm2_phonebook_new(c, err, sizeof err);
     CHECK(pb != NULL);
     if (!pb) return TEST_DONE();
+    x = sm2_exchange_new(loop, pb, c, err, sizeof err);
+    CHECK(x != NULL);
+    if (!x) { fprintf(stderr, "%s\n", err); return TEST_DONE(); }
 
     /* ---- dial a telnet BBS through the gateway modem ---- */
-    port = sm2_port_new(loop, "audio", pb, c, "port audio", err, sizeof err);
+    port = sm2_port_new(x, "audio", c, "port audio", err, sizeof err);
     CHECK(port != NULL);
     h_attach(&h, loop, port);
     CHECK(run_until(&h, "AT+MS=V22B\r", "OK", 2));
@@ -222,7 +232,7 @@ int main(void)
     sm2_port_free(port);
 
     /* ---- bypass: a data call ---- */
-    bport = sm2_port_new(loop, "bypass", pb, c, "port bypass", err, sizeof err);
+    bport = sm2_port_new(x, "bypass", c, "port bypass", err, sizeof err);
     CHECK(bport != NULL);
     h_attach(&hb, loop, bport);
     CHECK(run_until(&hb, "ATDT1\r", "CONNECT 19200", 5));
@@ -236,7 +246,7 @@ int main(void)
     sm2_port_free(bport);
 
     /* ---- a caller rings the port; answered with modem audio ---- */
-    lport = sm2_port_new(loop, "line", pb, c, "port line", err, sizeof err);
+    lport = sm2_port_new(x, "line", c, "port line", err, sizeof err);
     CHECK(lport != NULL);
     if (!lport) { fprintf(stderr, "%s\n", err); return TEST_DONE(); }
     lport_no = sm2_port_listen_port(lport);
@@ -273,7 +283,7 @@ int main(void)
     sm2_cfg_set(c, "port line2", "listen", "127.0.0.1:0");
     sm2_cfg_set(c, "port line2", "bypass", "yes");
     sm2_cfg_set(c, "port line2", "init", "S0=1");
-    lport = sm2_port_new(loop, "line2", pb, c, "port line2", err, sizeof err);
+    lport = sm2_port_new(x, "line2", c, "port line2", err, sizeof err);
     CHECK(lport != NULL);
     h_attach(&h, loop, lport);
     h_clear(&h);
@@ -290,9 +300,39 @@ int main(void)
     CHECK(run_until(&h, NULL, "NO CARRIER", 5));
     sm2_port_free(lport);
 
+    /* ---- a multi-node BBS: two callers at once through one listener ---- */
+    {
+        static harness n1, n2;
+        sm2_port *p1 = sm2_port_new(x, "node1", c, "port node1", err, sizeof err);
+        sm2_port *p2 = sm2_port_new(x, "node2", c, "port node2", err, sizeof err);
+        int lp = sm2_exchange_listen_port(x, "bbs");
+        CHECK(p1 && p2 && lp > 0);
+        h_attach(&n1, loop, p1);
+        h_attach(&n2, loop, p2);
+        sm2_port_init(p1);
+        sm2_port_init(p2);
+        h_clear(&n1); h_clear(&n2);
+        CHECK(caller_call(&c1, loop, lp) == 0);
+        CHECK(caller_call(&c2, loop, lp) == 0);
+        CHECK(run_until(&n1, NULL, "CONNECT 2400", 40));
+        CHECK(strstr(n2.seen, "CONNECT 2400") || run_until(&n2, NULL, "CONNECT 2400", 10));
+        CHECK(sm2_exchange_ncalls(x) == 2);
+        sm2_port_from_dte(p1, (const unsigned char *)"yo", 2);
+        sm2_port_from_dte(p2, (const unsigned char *)"yo", 2);
+        CHECK(run_cond(&n1, caller_has, &c1, 10));
+        CHECK(run_cond(&n1, caller_has, &c2, 10));
+        caller_hangup(&c1);
+        caller_hangup(&c2);
+        CHECK(run_until(&n1, NULL, "NO CARRIER", 30));
+        CHECK(strstr(n2.seen, "NO CARRIER") || run_until(&n2, NULL, "NO CARRIER", 30));
+        sm2_port_free(p1);
+        sm2_port_free(p2);
+    }
+
     (void)dial;
     sm2_loop_unwatch(loop, bbs.l);
     sm2_sock_close(bbs.l);
+    sm2_exchange_free(x);
     sm2_loop_free(loop);
     sm2_phonebook_free(pb);
     sm2_cfg_free(c);

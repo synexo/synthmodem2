@@ -80,11 +80,15 @@ static void feed(sm2_far *f)
     }
 }
 
-void sm2_far_audio(sm2_far *f, const float *from_port, float *to_port, int n)
+void sm2_far_audio_tx(sm2_far *f, float *out, int n)
 {
     feed(f);
-    sm_modem_tx(f->m, to_port, n);
-    sm_modem_rx(f->m, from_port, n);
+    sm_modem_tx(f->m, out, n);
+}
+
+void sm2_far_audio_rx(sm2_far *f, const float *in, int n)
+{
+    sm_modem_rx(f->m, in, n);
 }
 
 int sm2_far_write(sm2_far *f, const unsigned char *d, int n)

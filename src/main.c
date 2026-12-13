@@ -43,6 +43,8 @@ static void usage(FILE *f)
         "      --fast          virtual time: calls run as fast as the CPU allows\n"
         "      --check         read the configuration, say what would run, and exit\n"
         "      --list-audio    list the sound devices the speaker and sound lines can name\n"
+        "      --no-console    no modem on the console when the configuration has no\n"
+        "                      [port] sections: to run as a background service\n"
         "      --bench [CALLS[,MOD[,SECS]]]\n"
         "                      how many calls one core carries: CALLS calls at once\n"
         "                      (default 8) of modulation MOD (V32B) for SECS s (20)\n"
@@ -76,7 +78,7 @@ int main(int argc, char **argv)
     sm2_sound *sounds[MAX_PORTS] = { 0 };
     sm2_dte_stdio *console = NULL;
     sm2_dte *dtes[MAX_PORTS] = { 0 };
-    int console_used = 0, bench = 0;
+    int console_used = 0, bench = 0, no_console = 0;
     const char *bench_spec = NULL;
 
     for (i = 1; i < argc; i++) {
@@ -88,6 +90,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--fast")) fast = 1;
         else if (!strcmp(a, "--check")) check = 1;
         else if (!strcmp(a, "--list-audio")) list_audio = 1;
+        else if (!strcmp(a, "--no-console")) no_console = 1;
         else if (!strcmp(a, "--bench")) {
             bench = 1;
             if (i + 1 < argc && argv[i + 1][0] != '-') bench_spec = argv[++i];
@@ -132,7 +135,7 @@ int main(int argc, char **argv)
     /* No port sections: one modem on the console. */
     for (i = 0; i < sm2_cfg_nsections(cfg); i++)
         if (is_port_section(sm2_cfg_section(cfg, i))) break;
-    if (i == sm2_cfg_nsections(cfg)) sm2_cfg_set(cfg, "port console", "dte", "stdio");
+    if (i == sm2_cfg_nsections(cfg) && !no_console) sm2_cfg_set(cfg, "port console", "dte", "stdio");
 
     if (check) {
         for (i = 0; i < sm2_cfg_nsections(cfg); i++) {

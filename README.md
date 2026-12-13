@@ -160,8 +160,83 @@ synthmodem2 --check -c FILE        check a configuration file and exit
 synthmodem2 -v                     more logging (-q for errors only)
 synthmodem2 --fast                 virtual time: calls run as fast as the CPU allows
 synthmodem2 --list-audio           list the sound devices the speaker and sound lines can use
+synthmodem2 --no-console           no console modem when the file has no [port]: a background service
 synthmodem2 --bench [CALLS[,MOD[,SECS]]]   how many calls at once one CPU core carries
 ```
+
+### Examples
+
+**A modem link between two programs.** Whatever connects to machine A's
+port 2001 gets a calling modem that dials machine B over a peer line; B's
+answering modem passes the data on to whatever listens on B's port 9000.
+Both modems are emulated, with V.90 audio between them.
+
+```ini
+; b.ini, on machine B
+[peer]
+listen = 6400
+target = tcp:127.0.0.1:9000
+```
+```ini
+; a.ini, on machine A
+[listen in]
+address = 2001
+mode = raw
+target = peer:b.example.net:6400
+```
+```
+B$ nc -l -p 9000 > received.txt &
+B$ synthmodem2 --no-console -c b.ini
+A$ synthmodem2 --no-console -c a.ini
+A$ nc -N 127.0.0.1 2001 < file.txt
+```
+
+A raw listener holds what the program sends until the modems have connected
+(about 10 seconds), so it can start piping at once.
+
+**SyncTERM dialling a real modem over SIP.** SyncTERM opens the virtual
+port as its modem and dials phone numbers through a SIP provider.
+
+```ini
+[port vcom]
+dte = pty:/tmp/vmodem0       ; Windows: serial:CNCA0, with SyncTERM on CNCB0 (com0com)
+
+[sip account voip]
+server = sip.example.net
+user = 15551234567
+password = secret
+
+[phonebook]
+* = sip:%s@voip              ; every number goes out through the account
+```
+```
+synthmodem2 -c syncterm-sip.ini
+```
+
+In SyncTERM, set the modem device to `/tmp/vmodem0` and give a BBS entry the
+connection type Modem and its phone number as the address; SyncTERM sends
+`ATDT` and the number, and CONNECT comes once the far modem has trained.
+
+**A telnet gateway for a Commodore 64 through an ATA.** The C64's own modem
+plugs into an ATA's phone socket; the ATA sends its calls to synthmodem2,
+and the number the C64 dials picks the BBS.
+
+```ini
+[sip]
+listen = 5060
+
+[phonebook]
+1 = telnet:bbs.example.net:23
+2 = telnet:another.example.org:6400
+```
+```
+synthmodem2 --no-console -c c64-gateway.ini
+```
+
+Set the ATA to send calls straight to this machine's address with no
+registration (often called outbound proxy, and "make calls without
+registration"), with G.711 mu-law as its only codec and silence suppression
+and echo cancellation off. On the C64, `ATDT1` reaches the first BBS.
 
 ### How many calls a machine carries
 

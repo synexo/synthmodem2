@@ -29,6 +29,7 @@ typedef struct {
     int conn_gone, drain;
     sm2_ppp *ppp;
     int polls, tail, ppp_started;
+    int hold, up_polls;      /* raw caller: keep what it sends until the call is up and connected */
     char cid_name[24];       /* caller: its network address, shown as the caller's name */
 } bridge;
 
@@ -176,7 +177,8 @@ static void b_rx(sm2_end *e, const float *in, int n)
     sm2_far_audio_rx(&b->fm, in, n);
     if (b->ppp) sm2_ppp_poll(b->ppp);
     if (b->conn && !b->conn_gone) sm2_conn_poll(b->conn);
-    if (b->paused && b->conn && !b->conn_gone && sm2_far_room(&b->fm) > SM2_FAR_QCAP / 2) {
+    if (b->hold && b->fm.up) b->hold = 0;
+    if (b->paused && !b->hold && b->conn && !b->conn_gone && sm2_far_room(&b->fm) > SM2_FAR_QCAP / 2) {
         b->paused = 0;
         sm2_conn_pause(b->conn, 0);
     }
@@ -216,7 +218,8 @@ static void b_poll(sm2_end *e)
         sm2_ppp_poll(b->ppp);
     }
     if (b->conn && !b->conn_gone) sm2_conn_poll(b->conn);
-    if (b->paused && b->conn && e->call && b->polls >= 2 && sm2_call_room(e->call, e) > 8192) {
+    if (b->hold && e->call && sm2_call_state_of(e->call) == SM2_CALL_UP && ++b->up_polls >= 2) b->hold = 0;
+    if (b->paused && !b->hold && b->conn && e->call && b->polls >= 2 && sm2_call_room(e->call, e) > 8192) {
         b->paused = 0;
         sm2_conn_pause(b->conn, 0);
     }
@@ -338,7 +341,7 @@ void sm2_bridge_joined(sm2_end *e)
     else if (b->refused || b->unreachable) sm2_call_refuse(e->call, b->refused ? SM2_END_BUSY : SM2_END_FAILED);
 }
 
-sm2_end *sm2_bridge_caller(sm2_loop *loop, sm2_conn *conn, int bypass, int *count)
+sm2_end *sm2_bridge_caller(sm2_loop *loop, sm2_conn *conn, int bypass, int hold, int *count)
 {
     char tag[96];
     bridge *b;
@@ -357,6 +360,11 @@ sm2_end *sm2_bridge_caller(sm2_loop *loop, sm2_conn *conn, int bypass, int *coun
         b->end.cid_name = b->cid_name;
     }
     set_sink(b);
+    if (hold) {
+        b->hold = 1;
+        b->paused = 1;
+        sm2_conn_pause(conn, 1);
+    }
     return &b->end;
 }
 

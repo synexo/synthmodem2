@@ -24,7 +24,7 @@ int main(void)
     char err[200];
 
     sm2_log_init(getenv("V") ? SM_LOG_INFO : SM_LOG_WARN);
-    sm2_cfg_load_string(c, "[phonebook]\n5551234 = echo\n2 = sip:bbs@example.com\n", "t", err, sizeof err);
+    sm2_cfg_load_string(c, "[phonebook]\n5551234 = echo\n2 = sip:bbs@nowhere.invalid\n", "t", err, sizeof err);
     pb = sm2_phonebook_new(c, err, sizeof err);
     CHECK(pb != NULL);
     if (!pb) return TEST_DONE();
@@ -50,7 +50,7 @@ int main(void)
     CHECK(run_until(&h, "ATH\r", "OK", 5));
     CHECK(!sm2_port_offhook(h.port));
 
-    /* Somewhere we cannot go yet, and somewhere that is nowhere. */
+    /* A SIP host that does not exist, and a number that is nowhere. */
     CHECK(run_until(&h, "ATDT2\r", "NO", 5));
     CHECK(!sm2_port_offhook(h.port));
     CHECK(run_until(&h, "ATDT999\r", "NO", 5));

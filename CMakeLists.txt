@@ -42,6 +42,7 @@ endif()
 
 add_library(sm2core STATIC
   src/audio.c
+  src/bench.c
   src/bridge.c
   src/callerid.c
   src/config.c
@@ -179,6 +180,8 @@ if(BUILD_TESTING)
 
   add_test(NAME cli_version COMMAND synthmodem2 --version)
   set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "synthmodem2 [0-9]")
+  add_test(NAME cli_bench COMMAND synthmodem2 --bench 2,V22B,2)
+  set_tests_properties(cli_bench PROPERTIES PASS_REGULAR_EXPRESSION "one core keeps up with about [0-9]+ such calls")
   add_test(NAME cli_check COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/synthmodem2.ini)
   add_test(NAME cli_check_external COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/contrib/external-modem.ini)
   set_tests_properties(cli_check cli_check_external PROPERTIES PASS_REGULAR_EXPRESSION "configuration OK")

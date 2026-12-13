@@ -31,7 +31,7 @@ multi-node BBS on several COM ports.
 there are ends to make them, all on one 20 ms clock. A call from a COM port
 to the telnet gateway is two emulated modems talking audio in one process. A
 call to a real or remote modem (over SIP, another synthmodem2, or a sound
-card in a later step) emulates just one. A port or listener set to bypass skips the
+card) emulates just one. A port or listener set to bypass skips the
 audio and makes a plain data call, as tcpser does.
 
 ```
@@ -74,7 +74,26 @@ Built in steps, one pull request each:
 | 12 | A load benchmark: how many calls at once one CPU core carries, for each modulation | done |
 
 DOS builds of the server are not planned for now; the library itself still
-builds for DOS (see its README).
+builds for DOS (see its README). Fax is out of scope: the library has no fax
+protocol or fax modulations, so fax machines are left to an ATA's own
+passthrough.
+
+### Checked only in software so far
+
+CI and the tests run every call in software, one emulated modem against
+another. These still want a run on real equipment:
+
+| Area | What to try |
+|---|---|
+| Speaker | `ATM1` on a port, and `--list-audio` picking an output device |
+| Windows serial | a real COM port, and a com0com pair for a terminal program |
+| Serial external modem | a Raspberry Pi with a USB serial adapter serving a retro or modern PC |
+| Peer line | two machines on a network calling each other |
+| SIP | an ATA with a real modem plugged in; inbound calls from a provider; outbound V.34 and V.90 over a provider |
+| Caller ID | an ATA, or a real modem behind one, showing the caller's number and name |
+| Sound card | a real modem wired to the card, dialling and answering |
+| Dial-up networking | a real PC dialling in with PPP and with SLIP |
+| TLS and SSH | real BBSes over TLS and SSH; on Windows, TLS checked against the system certificate store |
 
 ## Building
 

@@ -4,7 +4,8 @@
  *
  * Data calls through the AT layer: a line that is already a byte stream, so
  * no modem runs.  Dial and answer, payload both ways, the +++ escape, ATO,
- * hang-up from either end, S7, a key that aborts a call being set up, and DTR.
+ * hang-up from either end, S7, a key that aborts a call being set up (but not
+ * the LF after the dial command's CR), and DTR.
  */
 #include <stdio.h>
 #include <string.h>
@@ -128,6 +129,14 @@ int main(void)
     type(h, "ATS7=2D2\r");
     run_ms(h, 2100);
     check(strstr(dte, "NO CARRIER") != NULL && !sm_hayes_offhook(h), "S7 gives up");
+
+    /* the LF after the dial command's CR does not abort it */
+    clear();
+    type(h, "ATD3\r\n");
+    check(sm_hayes_offhook(h) && !strstr(dte, "NO CARRIER"), "LF after CR does not abort");
+    sm_hayes_data_up(h, 1200);
+    check(strstr(dte, "CONNECT 1200") != NULL && sm_hayes_online(h), "dialled with CR LF connects");
+    sm_hayes_line_dropped(h);
 
     /* a key aborts a call still being set up; sm_hayes_data_up after is ignored */
     clear();

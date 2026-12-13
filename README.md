@@ -107,6 +107,13 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
+With Python 3 present, the tests include end-to-end runs of the real
+program: two instances joined by a peer line with netcat at each end, a
+terminal dialling a telnet BBS, SIP calls straight between two instances and
+through a SIP provider to a two-line BBS, network callers to a multi-node
+BBS, a PPP link, and a real DOSBox-X dialling a BBS when it is installed.
+They take a few minutes; `ctest -LE e2e` leaves them out.
+
 Cross-compiling for Windows, or for 32-bit ARM Linux (a Raspberry Pi), from
 Linux:
 
@@ -876,6 +883,8 @@ src/                 the server
   phonebook.c        numbers and targets
   plat.c, log.c      platform layer, logging
 tests/               unit tests and whole-call tests, run by ctest
+tests/e2e/           end-to-end tests: the real program with terminals, BBSes, a SIP provider,
+                     a PPP client and DOSBox-X around it
 cmake/               toolchain files (Windows, 32-bit ARM)
 tools/               dashpage.py, which builds src/dashpage.h from src/dash.html
 contrib/             a systemd unit and an external-modem configuration

@@ -21,10 +21,11 @@ network, who gets a calling modem of its own. A modem port is a full Hayes
 modem with two stored profiles, `AT&W`, `ATZ`, `S`-registers and the rest.
 
 **The answer side** is anything a number reaches: services, each a pool of
-answering modems (the echo, and the telnet gateway, whose modem answers your
-call's audio and carries its data on to a telnet or TCP host), or modem
-ports rung by name or through a hunt group, such as a multi-node BBS on
-several COM ports.
+answering modems (the echo; the telnet gateway, whose modem answers your
+call's audio and carries its data on to a telnet or TCP host; and dial-up
+networking, a PPP or SLIP server that puts the calling computer on the
+network), or modem ports rung by name or through a hunt group, such as a
+multi-node BBS on several COM ports.
 
 **The exchange** joins the two, one call per dial, as many calls at once as
 there are ends to make them, all on one 20 ms clock. A call from a COM port
@@ -38,7 +39,8 @@ audio and makes a plain data call, as tcpser does.
   ------------------------          ----------------          -------------------------
   console                \                                    / echo           (pool of modems)
   serial port / cable     \  modem     +----------+  modem   /  telnet gateway (pool) -> BBS host
-  virtual COM (SyncTERM)   >-- port ---| calls at |--audio--<   modem ports, hunt groups
+  virtual COM (SyncTERM)   >-- port ---| calls at |--audio--<   dial-up networking (PPP, SLIP)
+                                       |          |          |  modem ports, hunt groups
   TCP (DOSBox nullmodem)  /            |  once    |          \  another synthmodem2 (peer line)
   network callers        /  (modem)    +----------+           \  SIP: ATAs, real numbers
   another synthmodem2   /                                         sound card: a real modem
@@ -64,8 +66,8 @@ Built in steps, one pull request each:
 | 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | done |
 | 5 | Two instances: modem audio between machines over TCP, on one machine or across a network, with no SIP | done |
 | 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines, a playout buffer that follows the far clock | done |
-| 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | this step |
-| 8 | PPP and SLIP for modems that dial in | next |
+| 7 | Sound card as the phone line: a real modem wired to the card dials out with DTMF or is called, at V.34 speeds, with the card's clock followed both ways | done |
+| 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | this step |
 
 Close behind, each with its place in the design already: caller ID, SSH and
 TLS out, line noise and other impairments, and a load benchmark of calls
@@ -404,6 +406,7 @@ The answer side and the network:
 | `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`) |
 | `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
 | `[record]` | `dir`: record every audio call to WAV files here |
+| `[service ppp]` | `nodes` (PPP and SLIP calls at once, default 4), `address`, `gateway`, `dns`, `localhost`, `internet`, `login` (`none` or `pap`), `user`, `password`; see [dial-up networking](#dial-up-networking-ppp-and-slip) |
 | `[sound NAME]` | `playback`, `capture`, `target`, `dialtone`, `gain_in`, `gain_out`, `hangup`, `latency`; see [sound card](#a-sound-card-as-the-phone-line) |
 
 Phonebook targets:
@@ -419,6 +422,49 @@ Phonebook targets:
 | `sip:NUMBER@ACCOUNT` | a SIP call through an account |
 | `sip:user@host[:port]` | a SIP call straight to a host, such as an ATA (port 5060 by default) |
 | `sound:name` | the real modem on a sound line |
+| `ppp` | dial-up networking: a PPP server for the calling computer |
+| `slip` | the same with SLIP |
+
+### Dial-up networking: PPP and SLIP
+
+A computer can dial in and get on the network, as it did with an ISP:
+Windows Dial-Up Networking, Linux `pppd`, Trumpet Winsock or any SLIP
+client. Point a number at `ppp` or `slip`:
+
+```ini
+[phonebook]
+5550100 = ppp
+5550101 = slip
+
+[service ppp]
+;nodes = 4               ; PPP and SLIP calls at once
+;address = 10.0.2.15     ; the caller's address
+;gateway = 10.0.2.2      ; reaches this machine's 127.0.0.1
+;dns = 10.0.2.3          ; answers name lookups
+;localhost = yes         ; no: the gateway reaches nothing
+;internet = yes          ; no: only the gateway and DNS
+;login = none            ; pap: ask for a user name and password
+;user =                  ; with no user, any login is taken
+;password =
+```
+
+The network is in user mode, as slirp and QEMU's user networking are: no
+root, no tun device and no routes on the host, so it works the same on
+Linux, a Pi and Windows. The caller's TCP connections are made from this
+machine with its own sockets, UDP goes out the same way, name lookups are
+answered from this machine's resolver, and the gateway and DNS addresses
+answer ping. A BBS or web server on this machine is at 10.0.2.2. Nothing
+can connect in to the caller, as behind a home router, and each call has
+a network of its own, so every caller can be 10.0.2.15 at once.
+
+PPP negotiates LCP, then PAP when `login = pap`, then IPCP, which gives
+the address and both DNS servers. Van Jacobson compression, CHAP, CCP and
+IPv6 are refused, and clients carry on without them. SLIP has no
+negotiation: when the modems connect the server prints a line such as
+`SLIP: your address is 10.0.2.15, gateway 10.0.2.2, DNS 10.0.2.3, MTU 1006.`
+and then carries packets; compressed SLIP is not offered. Ping reaches the
+gateway and DNS addresses only, since ICMP to the internet needs
+privileges here.
 
 ### A sound card as the phone line
 
@@ -476,7 +522,10 @@ src/                 the server
   loop.c             the main loop: sockets and 20 ms tickers, real or virtual time
   exchange.c         the exchange: the two sides, services, hunt groups, listeners, every call's clock
   call.h             calls, their two ends and their taps
-  bridge.c           ends made of a modem and bytes: the echo, the gateway, a network caller
+  bridge.c           ends made of a modem and bytes: the echo, the gateway, dial-up networking, a network caller
+  ppp.c              PPP and SLIP servers
+  nat.c              the user-mode network behind them: TCP, UDP, DNS and ping
+  lookup.c           name lookups on a thread, so a slow resolver stalls no call
   peer.c             peer lines: modem audio to and from another instance, with a jitter buffer
   sip.c              SIP lines: calls in and out, accounts and registration, RTP
   sipmsg.c, md5.c    SIP messages, SDP and digest authentication

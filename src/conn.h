@@ -46,6 +46,9 @@ void        sm2_conn_pause(sm2_conn *c, int paused);
 const char *sm2_conn_peer(const sm2_conn *c);
 /* Close now. */
 void        sm2_conn_free(sm2_conn *c);
+/* Send nothing more once what is queued has gone (the far end reads end of
+ * file), but keep reading what it still sends. */
+void        sm2_conn_shutdown_write(sm2_conn *c);
 /* Close once what is queued has gone; no more callbacks. */
 void        sm2_conn_close_after_flush(sm2_conn *c);
 

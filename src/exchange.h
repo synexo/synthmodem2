@@ -9,10 +9,11 @@
  * or a caller from the network, who gets a calling modem of its own.
  *
  * Answer side: anything a number reaches.
- *   - Services, each a pool of answering modems: the echo, and the telnet
+ *   - Services, each a pool of answering modems: the echo; the telnet
  *     gateway, which answers the call's audio and carries its data to a
- *     telnet or TCP host.  A pool takes as many calls at once as it has
- *     nodes; the next caller hears BUSY.
+ *     telnet or TCP host; and ppp, dial-up networking with PPP or SLIP
+ *     (ppp.h).  A pool takes as many calls at once as it has nodes; the
+ *     next caller hears BUSY.
  *   - Sound lines (sound.h), the real modem on a sound card, rung as
  *     sound:NAME; they register as ports do.
  *   - Modem ports, rung by name (port:NAME) or through a hunt group
@@ -26,6 +27,8 @@
  * Configuration it reads:
  *   [service echo]      nodes = 4        calls the echo takes at once
  *   [service gateway]   nodes = 8        telnet and TCP calls at once
+ *   [service ppp]       nodes = 4        PPP and SLIP calls at once, and
+ *                                        their network (ppp.h)
  *   [hunt NAME]         ports = a, b, c  ports hunt:NAME rings, in order
  *   [listen NAME]       address = [HOST:]PORT   network callers connect here
  *                       target = what they call (port:NAME, hunt:NAME, echo...)

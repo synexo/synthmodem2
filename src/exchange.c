@@ -67,6 +67,8 @@ struct sm2_exchange {
     int nhooks;
     int echo_nodes, echo_busy;
     int gw_nodes, gw_busy;
+    int ppp_nodes, ppp_busy;
+    sm2_ppp_cfg ppp;
     sm2_peer_server *peer;   /* [peer]: calls from other instances */
     sm2_sip *sip;            /* SIP lines: made at the start when configured, else at the first SIP call */
     int peer_out;            /* peer calls out, for the log */
@@ -368,6 +370,12 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
         sm2_bridge_joined(e);
         break;
     }
+    case SM2_T_PPP:
+    case SM2_T_SLIP:
+        if (x->ppp_busy >= x->ppp_nodes) { sm2_call_refuse(c, SM2_END_BUSY); break; }
+        join(c, sm2_bridge_ppp(x->loop, t.kind == SM2_T_SLIP, &x->ppp, &x->ppp_busy));
+        sm2_bridge_joined(c->answerer);
+        break;
     case SM2_T_PEER: {
         sm2_end *e;
         if (caller->bypass) {
@@ -621,6 +629,7 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
     x->echo_nodes = 4;
     x->gw_nodes = 8;
     x->tones = 1;
+    if (sm2_ppp_read_cfg(cfg, &x->ppp, &x->ppp_nodes, err, errlen)) goto fail;
     if (cfg) {
         if (yesno(sm2_cfg_get(cfg, "line", "tones", "yes"), &x->tones)) {
             snprintf(err, (size_t)errlen, "[line] tones: use yes or no");
@@ -642,8 +651,9 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
             const char *sec = sm2_cfg_section(cfg, i);
             if (!strncmp(sec, "hunt ", 5) && sec[5]) { if (read_hunt(x, cfg, sec, err, errlen)) goto fail; }
             else if (!strncmp(sec, "listen ", 7) && sec[7]) { if (read_listen(x, cfg, sec, err, errlen)) goto fail; }
-            else if (!strncmp(sec, "service ", 8) && strcmp(sec + 8, "echo") && strcmp(sec + 8, "gateway")) {
-                snprintf(err, (size_t)errlen, "[%s]: the services are echo and gateway", sec);
+            else if (!strncmp(sec, "service ", 8) && strcmp(sec + 8, "echo") && strcmp(sec + 8, "gateway") &&
+                     strcmp(sec + 8, "ppp")) {
+                snprintf(err, (size_t)errlen, "[%s]: the services are echo, gateway and ppp", sec);
                 goto fail;
             }
         }

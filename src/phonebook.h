@@ -12,6 +12,8 @@
  *   port:name                 another modem port in this server
  *   sound:name                the real modem on a sound card (sound.h)
  *   hunt:name                 the first free port of a hunt group
+ *   ppp                       dial-up networking: a PPP server (ppp.h)
+ *   slip                      the same, for a SLIP client
  *
  * The [phonebook] section maps numbers to targets.  A dial string that is not
  * in the phonebook is read as a target itself, so ATDT bbs.example.com:2323
@@ -33,7 +35,9 @@ typedef enum {
     SM2_T_SIP,
     SM2_T_PEER,
     SM2_T_PORT,
-    SM2_T_HUNT
+    SM2_T_HUNT,
+    SM2_T_PPP,
+    SM2_T_SLIP
 } sm2_target_kind;
 
 typedef struct {

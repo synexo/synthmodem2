@@ -25,6 +25,7 @@ struct sm2_conn {
     char peer[80];
     char term[32];
     int connecting, open, paused, lingering, watching_w;
+    int half, shut;                   /* shutdown_write asked for, and done */
     int depth, dead;                  /* freed inside a callback: wait until it returns */
     unsigned char out[OUTCAP];
     int oh, ol;                       /* ring buffer head and length */
@@ -74,6 +75,10 @@ static void flush(sm2_conn *c)
         sm2_loop_unwatch_write(c->loop, c->s);
         c->watching_w = 0;
     }
+    if (c->half && !c->shut && c->ol == 0 && c->open) {
+        sm2_sock_shutdown_write(c->s);
+        c->shut = 1;
+    }
     if (c->lingering && c->ol == 0 && !c->depth) destroy(c);
     else if (c->lingering && c->ol == 0) c->dead = 1;
 }
@@ -107,7 +112,7 @@ int sm2_conn_room(const sm2_conn *c) { return (OUTCAP - c->ol) / 2; }
 int sm2_conn_write(sm2_conn *c, const unsigned char *d, int n)
 {
     int i;
-    if (!c->open || c->lingering) return n;          /* nowhere to go: drop */
+    if (!c->open || c->lingering || c->half) return n;   /* nowhere to go: drop */
     for (i = 0; i < n && OUTCAP - c->ol >= 2; i++) {
         unsigned char b = d[i];
         put(c, &b, 1);
@@ -357,6 +362,13 @@ void sm2_conn_free(sm2_conn *c)
     memset(&c->sink, 0, sizeof c->sink);
     if (c->depth) c->dead = 1;
     else destroy(c);
+}
+
+void sm2_conn_shutdown_write(sm2_conn *c)
+{
+    if (!c || c->half) return;
+    c->half = 1;
+    if (c->open) flush(c);
 }
 
 void sm2_conn_close_after_flush(sm2_conn *c)

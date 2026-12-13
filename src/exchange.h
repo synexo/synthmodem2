@@ -64,6 +64,10 @@ sm2_loop     *sm2_exchange_loop(const sm2_exchange *x);
 typedef struct {
     int  (*offer)(void *ctx, sm2_call *c, sm2_end **end);
     void *ctx;
+    /* Optional, for the dashboard: a word for what it is doing now ("idle",
+     * "ringing", "online"...), and a fixed note on what it is (its DTE). */
+    const char *(*state)(void *ctx);
+    const char *detail;
 } sm2_answerer;
 int  sm2_exchange_add_port(sm2_exchange *x, const char *name, const sm2_answerer *a);
 void sm2_exchange_remove_port(sm2_exchange *x, const char *name);
@@ -94,6 +98,31 @@ int  sm2_exchange_ncalls(const sm2_exchange *x);    /* calls in progress */
 int  sm2_exchange_nlisteners(const sm2_exchange *x);
 /* The TCP port [peer] listens on (tests listen on port 0), or -1. */
 int  sm2_exchange_peer_port(const sm2_exchange *x);
+
+/* ---- what the dashboard reads (dash.h) ---- */
+
+/* The calls in progress: the first, then each next; NULL at the end. */
+sm2_call   *sm2_exchange_calls(const sm2_exchange *x);
+sm2_call   *sm2_call_next(const sm2_call *c);
+long long   sm2_call_started(const sm2_call *c);       /* loop ms it was dialled */
+long long   sm2_call_answered_at(const sm2_call *c);   /* loop ms it was answered, 0 not yet */
+/* The ends' names, kept after an end leaves ("" no answerer yet). */
+const char *sm2_call_caller_name(const sm2_call *c);
+const char *sm2_call_answerer_name(const sm2_call *c);
+/* Hang a call up, both ends hearing that the other hung up: 0, or -1 when
+ * there is no such call in progress. */
+int         sm2_exchange_hangup(sm2_exchange *x, int id);
+
+typedef struct { const char *name; int nodes, busy; } sm2_pool_info;
+typedef struct { const char *name, *state, *detail; } sm2_port_info;
+typedef struct { const char *name; int n; const char *members[16]; } sm2_hunt_info;
+typedef struct { const char *name, *target; int port, active, max, raw, bypass; } sm2_listener_info;
+/* Each fills up to max entries and returns how many.  The strings belong
+ * to the exchange and last until it changes. */
+int sm2_exchange_pools(const sm2_exchange *x, sm2_pool_info *out, int max);
+int sm2_exchange_ports(const sm2_exchange *x, sm2_port_info *out, int max);   /* ports and sound lines */
+int sm2_exchange_hunts(const sm2_exchange *x, sm2_hunt_info *out, int max);
+int sm2_exchange_listeners(const sm2_exchange *x, sm2_listener_info *out, int max);
 
 /* The SIP lines, NULL until configured or first used (see sip.h). */
 struct sm2_sip;

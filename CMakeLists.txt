@@ -47,6 +47,7 @@ add_library(sm2core STATIC
   src/callerid.c
   src/config.c
   src/conn.c
+  src/dash.c
   src/dtmf.c
   src/dte_dev.c
   src/dte_stdio.c
@@ -170,12 +171,13 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair secure)
+  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair secure dash)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
     target_compile_options(test_${t} PRIVATE ${SM2_WARN})
     add_test(NAME ${t} COMMAND test_${t})
+    set_tests_properties(${t} PROPERTIES TIMEOUT 300)
   endforeach()
 
   add_test(NAME cli_version COMMAND synthmodem2 --version)
@@ -183,6 +185,10 @@ if(BUILD_TESTING)
   add_test(NAME cli_bench COMMAND synthmodem2 --bench 2,V22B,2)
   set_tests_properties(cli_bench PROPERTIES PASS_REGULAR_EXPRESSION "one core keeps up with about [0-9]+ such calls")
   add_test(NAME cli_check COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/synthmodem2.ini)
+  add_test(NAME cli_check_dashboard COMMAND synthmodem2 --check --dashboard 9090 -c ${CMAKE_CURRENT_SOURCE_DIR}/synthmodem2.ini)
+  set_tests_properties(cli_check_dashboard PROPERTIES PASS_REGULAR_EXPRESSION "dashboard: http://127.0.0.1:9090/")
+  add_test(NAME cli_check_dashboard_open COMMAND synthmodem2 --check --dashboard 0.0.0.0:9090 -c ${CMAKE_CURRENT_SOURCE_DIR}/synthmodem2.ini)
+  set_tests_properties(cli_check_dashboard_open PROPERTIES WILL_FAIL TRUE)
   add_test(NAME cli_check_external COMMAND synthmodem2 --check -c ${CMAKE_CURRENT_SOURCE_DIR}/contrib/external-modem.ini)
   set_tests_properties(cli_check cli_check_external PROPERTIES PASS_REGULAR_EXPRESSION "configuration OK")
 endif()

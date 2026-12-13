@@ -164,7 +164,19 @@ static void e_ended(sm2_end *e, sm2_end_why why)
     cool_down(s, why == SM2_END_BUSY || why == SM2_END_FAILED);
 }
 
-static const sm2_end_ops END_OPS = { e_tx, e_rx, e_data, NULL, NULL, e_ring, e_answered, e_ended };
+static const sm2_end_ops END_OPS = { e_tx, e_rx, e_data, NULL, NULL, e_ring, e_answered, e_ended, NULL };
+
+/* For the dashboard: what the line is doing. */
+static const char *line_state_word(void *ctx)
+{
+    sm2_sound *s = (sm2_sound *)ctx;
+    if (s->end.call) return sm2_call_state_of(s->end.call) == SM2_CALL_RINGING ? "ringing" : "in call";
+    switch (s->state) {
+    case DIGITS: return "dialling";
+    case COOLDOWN: return "hung up";
+    default: return "idle";
+    }
+}
 
 static int offer(void *ctx, sm2_call *c, sm2_end **end)
 {
@@ -380,8 +392,11 @@ sm2_sound *sm2_sound_new(sm2_exchange *x, const char *name, const sm2_cfg *cfg,
     s->state = COOLDOWN;                 /* dial tone a moment after start */
     s->until = sm2_loop_now(s->loop);
 
+    memset(&a, 0, sizeof a);
     a.offer = offer;
     a.ctx = s;
+    a.state = line_state_word;
+    a.detail = "sound card";
     if (sm2_exchange_add_port(x, s->name, &a)) {
         snprintf(err, (size_t)errlen, "[%s]: the name %s is taken", section, s->name);
         s->ops->close(s->dev);

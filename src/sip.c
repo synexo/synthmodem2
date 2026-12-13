@@ -600,7 +600,7 @@ static void e_ended(sm2_end *e, sm2_end_why why)
     set_dead(c);
 }
 
-static const sm2_end_ops OPS = { e_tx, e_rx, NULL, NULL, NULL, NULL, e_answered, e_ended };
+static const sm2_end_ops OPS = { e_tx, e_rx, NULL, NULL, NULL, NULL, e_answered, e_ended, NULL };
 
 /* The display name of a From or P-Asserted-Identity value: "Bob" <...> or Bob <...>. */
 static void display_name(const char *v, char *out, int len)
@@ -1521,6 +1521,17 @@ void sm2_sip_free(sm2_sip *s)
 
 int sm2_sip_port(const sm2_sip *s) { return s ? s->port : -1; }
 int sm2_sip_naccounts(const sm2_sip *s) { return s ? s->nacct : 0; }
+
+int sm2_sip_account_info(const sm2_sip *s, int i, const char **name, const char **server,
+                         int *registers, int *registered)
+{
+    if (!s || i < 0 || i >= s->nacct) return -1;
+    *name = s->acct[i].name;
+    *server = s->acct[i].server;
+    *registers = s->acct[i].do_register;
+    *registered = s->acct[i].registered;
+    return 0;
+}
 
 int sm2_sip_registered(const sm2_sip *s, const char *account_name)
 {

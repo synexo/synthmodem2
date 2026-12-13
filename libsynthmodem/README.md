@@ -351,6 +351,7 @@ The pointers in an event are valid only during the callback.
 | `sm_hayes_data_call(h)` | non-zero while the current call is a data call |
 | `sm_hayes_speaker(h, &m, &l)` | the `ATM` and `ATL` settings, for an application that plays the call's audio |
 | `sm_hayes_flow(h)` | the `AT&K` setting (0 none, 3 RTS/CTS, 4 XON/XOFF), for an application to apply to its serial port |
+| `sm_hayes_sreg(h, n)` | an S register's value, -1 if there is none; S6, S8 and S11 time an application's dialling sounds |
 | `sm_hayes_set_dte_rate(h, bps)` | the serial rate the DTE port is locked at (0, the default, for none), which `ATW0` and `ATW1` report in CONNECT |
 | `sm_hayes_profile_get(h, which, buf, len)` | a stored profile (0 or 1), or the active one (-1), as AT command text that rebuilds it from factory settings |
 | `sm_hayes_profile_set(h, which, text)` | load stored profile 0 or 1 from such text (no output; dialling and the like are refused) |

@@ -127,8 +127,9 @@ int main(void)
     h_clear(&H[0]); h_clear(&H[1]); h_clear(&H[2]);
     type(0, "ATDT1\r");
     type(1, "ATDT1\r");
-    CHECK(sm2_exchange_ncalls(x) == 2);
+    CHECK(sm2_exchange_ncalls(x) == 0);           /* both dialling: tone and DTMF first */
     CHECK(run_both(0, "CONNECT 2400", 1, "CONNECT 2400", 40));
+    CHECK(sm2_exchange_ncalls(x) == 2);
     type(2, "ATDT1\r");
     CHECK(run_until(&H[2], NULL, "BUSY", 5));
     type(0, "first");

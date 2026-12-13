@@ -9,7 +9,7 @@ Its heart is a real software modem,
 [libsynthmodem](libsynthmodem/README.md) (V.21 through V.90, V.42, V.42bis
 and V.44). Every call is modem audio: the modem you dial from trains against
 another modem's signal at the speed your `AT+MS` settings allow, exactly as
-on a phone line, and you will be able to listen to it.
+on a phone line, and you can listen to it on your speakers or record it.
 
 ## Two sides
 
@@ -46,8 +46,8 @@ audio and makes a plain data call, as tcpser does.
 ```
 
 Every call has taps: anything can see each block of audio both ways, and
-the call's events, which is how the speaker, recording and line noise will
-plug in.
+the call's events. The speaker and the recorder are taps, and line noise
+will be one.
 
 ## Status
 
@@ -57,9 +57,9 @@ Built in steps, one pull request each:
 |---|---|---|
 | 1 | Foundation: CMake build for Windows and Linux, CI, main loop, config file, phonebook, console port, a local echo modem to call | done |
 | 2 | tcpser features over modem audio: serial ports, virtual COM ports, TCP for DOSBox, telnet and raw TCP through a gateway modem, network callers that ring, bypass | done |
-| 3 | Two sides joined by an exchange, many calls at once, service pools, hunt groups, listeners, stored profiles, a serial port as a real external modem (flow control, locked rate), ARM builds for a Raspberry Pi | this step |
-| 4 | Listening to the call: speaker output (`ATM`, `ATL`) and recording calls to WAV, through the taps | next |
-| 5 | Two instances: modem audio between machines over a pipe, socket or network | |
+| 3 | Two sides joined by an exchange, many calls at once, service pools, hunt groups, listeners, stored profiles, a serial port as a real external modem (flow control, locked rate), ARM builds for a Raspberry Pi | done |
+| 4 | Listening to the call: each port's speaker under `ATM` and `ATL`, dial tone, DTMF, ring-back and busy tones, every call to the speaker if you like, and recording calls to WAV | this step |
+| 5 | Two instances: modem audio between machines over a pipe, socket or network | next |
 | 6 | SIP with real phone numbers: register with a provider, dial out, answer for a BBS or the telnet gateway, several lines | |
 | 7 | Sound card as the phone line | |
 | 8 | PPP and SLIP for modems that dial in | |
@@ -92,6 +92,9 @@ CI builds and tests 64-bit ARM on an ARM runner and 32-bit ARM under QEMU,
 and keeps the binaries as artifacts; they run on Raspberry Pi OS Bookworm
 and later.
 
+`-DSM2_AUDIO=OFF` builds without the sound device (and without
+third_party/miniaudio); recording still works.
+
 ## Running
 
 With no configuration file, one modem port runs on the console. Type AT
@@ -116,7 +119,45 @@ synthmodem2 -c synthmodem2.ini     use a configuration file
 synthmodem2 --check -c FILE        check a configuration file and exit
 synthmodem2 -v                     more logging (-q for errors only)
 synthmodem2 --fast                 virtual time: calls run as fast as the CPU allows
+synthmodem2 --list-audio           list the sound devices the speaker can use
 ```
+
+### Listening
+
+A modem port plays its calls on the computer's speaker the way a real
+modem's speaker does: from the dial tone, through the ringing and the
+handshake, until the modems connect (`ATM1`, the factory setting). `ATM0`
+keeps it quiet, `ATM2` leaves it on for the whole call, and `ATM3` stays
+quiet while dialling. `ATL0` to `ATL3` set the loudness, under the
+`[speaker] volume`.
+
+A port dials a phone number as a phone line hears it: dial tone, then each
+digit in DTMF (tone length from `S11`, a comma pauses for `S8` seconds), and
+the call is placed when the last digit has gone. While the far end rings,
+the caller hears ring-back; a busy number plays the busy tone after `BUSY`.
+Host names and addresses (`ATDT bbs.example.com:23`) are not dialled with
+tones, and nor are bypass ports' data calls.
+
+```ini
+[speaker]
+device = default      ; part of a device's name (see --list-audio), or none
+calls = ports         ; each port by its ATM; all: every audio call at once
+volume = 60           ; 0 to 100
+latency = 100         ; ms of sound held ahead of the device
+
+[record]
+dir = calls           ; record every audio call: calls/call-20261213-061502-7.wav
+```
+
+The speaker works on Windows (WASAPI, DirectSound), Linux (PulseAudio,
+ALSA, JACK) and macOS, found when synthmodem2 starts; nothing extra is needed
+to build. On a machine with no sound card, such as a headless Raspberry Pi,
+set `device = none`. With `calls = all` you hear every audio call the server
+carries, which suits a server whose callers come from the network.
+Recordings are 8 kHz 16-bit stereo WAV: the caller's modem on the left, the
+answerer's on the right, from the first ring to the hang-up. Data calls have
+no audio and are not recorded. In virtual time (`--fast`) the speaker is off;
+recording still works.
 
 ### DOSBox
 
@@ -264,6 +305,9 @@ The answer side and the network:
 | `[service gateway]` | `nodes`: telnet and TCP calls at once (default 8) |
 | `[hunt NAME]` | `ports`: the ports `hunt:NAME` rings, first free one first |
 | `[listen NAME]` | `address` (`[HOST:]PORT`), `target` (what callers dial), `mode` (`telnet` or `raw`), `callers` (at once, default 4), `bypass` |
+| `[line]` | `tones`: `no` for silence instead of dial tone, DTMF and ring-back (default `yes`) |
+| `[speaker]` | `device`, `calls`, `volume`, `latency` (see [Listening](#listening)) |
+| `[record]` | `dir`: record every audio call to WAV files here |
 
 Phonebook targets:
 
@@ -295,6 +339,10 @@ src/                 the server
   bridge.c           ends made of a modem and bytes: the echo, the gateway, a network caller
   port.c             a modem port: a Hayes modem and its DTE, as an end on the exchange
   far.c              the emulated modem inside a bridge
+  speaker.c, audio.c the speaker: ATM and ATL, one mixer for every call
+  audio_ma.c         the sound device, through miniaudio (audio_none.c without it)
+  tones.c            dial tone, DTMF, ring-back and busy
+  record.c           recording calls to WAV
   conn.c, net.c      TCP connections, with telnet; sockets and name lookup
   dte.h, dte_*.c     DTE sides: the console; serial, pty and TCP
   config.c           the INI file
@@ -304,6 +352,7 @@ tests/               unit tests and whole-call tests, run by ctest
 cmake/               toolchain files (Windows, 32-bit ARM)
 contrib/             a systemd unit and an external-modem configuration
 libsynthmodem/       the software modem library, with its own README, tests and DOS builds
+third_party/         miniaudio, for the sound device
 synthmodem2.ini      example configuration
 ```
 
@@ -311,4 +360,6 @@ synthmodem2.ini      example configuration
 
 GPL-3.0-or-later, the same as libsynthmodem. See [LICENSE](LICENSE), and
 [libsynthmodem/NOTICE](libsynthmodem/NOTICE) for the third-party notices that
-travel with the library.
+travel with the library. [miniaudio](third_party/miniaudio/README.md), which
+plays the speaker, is public domain (Unlicense) or MIT No Attribution, at
+your choice.

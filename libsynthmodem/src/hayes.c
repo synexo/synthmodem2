@@ -777,6 +777,7 @@ void sm_hayes_speaker(const sm_hayes *h, int *mode, int *level)
 }
 
 int  sm_hayes_flow(const sm_hayes *h) { return h->p.flow; }
+int  sm_hayes_sreg(const sm_hayes *h, int n) { return n >= 0 && n < NSREG ? h->p.s[n] : -1; }
 void sm_hayes_set_dte_rate(sm_hayes *h, sm_i32 bps) { h->dte_rate = bps > 0 ? bps : 0; }
 
 int sm_hayes_profile_get(const sm_hayes *h, int which, char *buf, int len)

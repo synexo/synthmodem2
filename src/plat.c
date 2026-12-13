@@ -113,3 +113,13 @@ int sm2_sock_write(sm2_sock s, const void *buf, int n) { return (int)write(s, bu
 int sm2_sock_would_block(void) { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 
 #endif
+
+/* ---- directories ---- */
+#ifdef _WIN32
+#  include <direct.h>
+#  include <errno.h>
+int sm2_mkdir(const char *path) { return _mkdir(path) == 0 || errno == EEXIST ? 0 : -1; }
+#else
+#  include <sys/stat.h>
+int sm2_mkdir(const char *path) { return mkdir(path, 0777) == 0 || errno == EEXIST ? 0 : -1; }
+#endif

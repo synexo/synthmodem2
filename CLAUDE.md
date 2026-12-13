@@ -12,6 +12,14 @@ driven by `sm_hayes` from libsynthmodem) joined per call to lines (telnet,
 SIP, sound card, another instance, another port). See README's status table
 for which steps exist.
 
+**Audio first.** Every call is modem audio: the port's modem always trains
+against a modem signal. TCP services (telnet out, network callers) sit behind
+a far-end gateway modem (`far.c`), so those calls emulate two modems; SIP, a
+sound card or another instance carry audio to a real or remote modem, so
+they emulate one. Byte-stream bypass (the library's data calls) is an opt-in
+per-port setting, never the default. Being able to listen to the call
+matters as much as the call.
+
 ## Rules for the server (`src/`, `tests/`)
 
 - **C99**, portable to MSVC, MinGW-w64, GCC and Clang. No compiler
@@ -42,8 +50,10 @@ cmake -S . -B build-asan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="-fsanitize=ad
 make -C libsynthmodem check        # the library's own suite, after any change in libsynthmodem/
 ```
 
-`tests/test_echo.c` shows how to run a whole call in virtual time against a
-port with a captured DTE; new lines and DTE sides should get a test like it.
+`tests/harness.h` drives a port with a captured DTE in virtual time;
+`tests/test_echo.c` and `tests/test_net.c` show whole calls with it. New lines
+and DTE sides should get a test like them. A TCP connect takes a loop hold
+(`sm2_loop_hold`) so virtual time waits for the network.
 
 CI (`.github/workflows/ci.yml`) runs on pushes to main and on pull requests:
 Linux GCC and Clang with tests, the library's `make check`, Windows MSVC with

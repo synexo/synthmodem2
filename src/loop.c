@@ -20,7 +20,7 @@
  * ahead rather than firing a burst to catch up. */
 #define MAX_LAG_MS 1000
 
-typedef struct { sm2_sock s; sm2_io_fn fn; void *ctx; int used; } watch;
+typedef struct { sm2_sock s; sm2_io_fn rfn, wfn; void *rctx, *wctx; int used; } watch;
 typedef struct { int id, period; long long next; sm2_tick_fn fn; void *ctx; } ticker;
 
 struct sm2_loop {
@@ -29,6 +29,8 @@ struct sm2_loop {
     watch w[MAX_WATCH];
     ticker t[MAX_TICK];
     int next_id;
+    int holds;
+    long long hold_since;            /* real time the first hold was taken */
     volatile sig_atomic_t stop;
 };
 
@@ -44,24 +46,63 @@ sm2_loop *sm2_loop_new(int virtual_time)
 
 void sm2_loop_free(sm2_loop *l) { free(l); }
 
-int sm2_loop_watch(sm2_loop *l, sm2_sock s, sm2_io_fn fn, void *ctx)
+static watch *find(sm2_loop *l, sm2_sock s, int create)
 {
     int i;
     for (i = 0; i < MAX_WATCH; i++)
-        if (!l->w[i].used) {
-            l->w[i].s = s; l->w[i].fn = fn; l->w[i].ctx = ctx; l->w[i].used = 1;
-            return 0;
-        }
-    LOGE("loop", "too many watched sockets");
-    return -1;
+        if (l->w[i].used && l->w[i].s == s) return &l->w[i];
+    if (create)
+        for (i = 0; i < MAX_WATCH; i++)
+            if (!l->w[i].used) {
+                memset(&l->w[i], 0, sizeof l->w[i]);
+                l->w[i].s = s;
+                l->w[i].used = 1;
+                return &l->w[i];
+            }
+    return NULL;
+}
+
+int sm2_loop_watch(sm2_loop *l, sm2_sock s, sm2_io_fn fn, void *ctx)
+{
+    watch *w = find(l, s, 1);
+    if (!w) { LOGE("loop", "too many watched sockets"); return -1; }
+    w->rfn = fn; w->rctx = ctx;
+    return 0;
+}
+
+int sm2_loop_watch_write(sm2_loop *l, sm2_sock s, sm2_io_fn fn, void *ctx)
+{
+    watch *w = find(l, s, 1);
+    if (!w) { LOGE("loop", "too many watched sockets"); return -1; }
+    w->wfn = fn; w->wctx = ctx;
+    return 0;
 }
 
 void sm2_loop_unwatch(sm2_loop *l, sm2_sock s)
 {
-    int i;
-    for (i = 0; i < MAX_WATCH; i++)
-        if (l->w[i].used && l->w[i].s == s) l->w[i].used = 0;
+    watch *w = find(l, s, 0);
+    if (w) w->used = 0;
 }
+
+void sm2_loop_unwatch_write(sm2_loop *l, sm2_sock s)
+{
+    watch *w = find(l, s, 0);
+    if (!w) return;
+    w->wfn = NULL;
+    if (!w->rfn) w->used = 0;
+}
+
+void sm2_loop_hold(sm2_loop *l, int delta)
+{
+    if (!l->holds && delta > 0) l->hold_since = sm2_now_ms();
+    l->holds += delta;
+    if (l->holds < 0) l->holds = 0;
+}
+
+/* A hold lasts at most HOLD_MAX_MS of real time, so a connect the system
+ * never reports on cannot stop virtual time for good. */
+#define HOLD_MAX_MS 5000
+static int holding(const sm2_loop *l) { return l->holds && sm2_now_ms() - l->hold_since < HOLD_MAX_MS; }
 
 long long sm2_loop_now(const sm2_loop *l) { return l->virt ? l->now : sm2_now_ms(); }
 
@@ -134,14 +175,14 @@ void sm2_loop_run(sm2_loop *l)
         long long now = sm2_loop_now(l), dl = next_deadline(l, &any);
 
         for (i = 0; i < MAX_WATCH; i++)
-            if (l->w[i].used) {
+            if (l->w[i].used && (l->w[i].rfn || l->w[i].wfn)) {
                 p[n].fd = l->w[i].s;
-                p[n].events = POLLIN;
+                p[n].events = (short)((l->w[i].rfn ? POLLIN : 0) | (l->w[i].wfn ? POLLOUT : 0));
                 p[n].revents = 0;
                 map[n++] = i;
             }
 
-        if (l->virt) timeout = 0;
+        if (l->virt) timeout = holding(l) ? 10 : 0;
         else if (!any) timeout = 1000;
         else timeout = dl > now ? (int)(dl - now) : 0;
 
@@ -151,12 +192,17 @@ void sm2_loop_run(sm2_loop *l)
         if (r > 0)
             for (i = 0; i < n && !l->stop; i++) {
                 watch *w = &l->w[map[i]];
-                if ((p[i].revents & (POLLIN | POLLHUP | POLLERR)) && w->used && w->s == p[i].fd)
-                    w->fn(w->ctx, w->s);
+                short ev = p[i].revents;
+                /* A closed or failed socket reports to its reader, else its writer. */
+                if ((ev & (POLLIN | POLLHUP | POLLERR)) && w->used && w->s == p[i].fd && w->rfn)
+                    w->rfn(w->rctx, w->s);
+                if ((ev & (POLLOUT | POLLHUP | POLLERR)) && w->used && w->s == p[i].fd && w->wfn &&
+                    ((ev & POLLOUT) || !w->rfn))
+                    w->wfn(w->wctx, w->s);
             }
 
         if (l->virt) {
-            if (r > 0) continue;               /* drain input before time moves */
+            if (r > 0 || holding(l)) continue;   /* drain input, and wait for the network, before time moves */
             if (!any) {                        /* nothing scheduled: wait for input */
                 if (!n) break;
                 do_poll(p, n, 1000);

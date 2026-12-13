@@ -250,6 +250,15 @@ times returns to command mode. Stop sending payload while
 `sm_hayes_dte_room()` is 0 (or `sm_hayes_cts()` is false). For a virtual
 serial port, `sm_hayes_dcd()` and `sm_hayes_ri()` give circuits 109 and 125.
 
+A call can also be a data call, where the line is already a byte stream (a
+telnet or TCP connection) and no modem runs. Return `SM_LINE_RINGING` from
+`dial`, or `SM_LINE_DATA` from `answer`, then call `sm_hayes_data_up(h, bps)`
+once the connection is made. Payload then goes out through the `to_line`
+callback, and bytes received from the far end go in with
+`sm_hayes_from_line()`. Keep calling `sm_hayes_tick()` (or the audio calls)
+every 20 ms so that guard times, S7 and queued payload move on. `+++`, `ATO`,
+`ATH` and `sm_hayes_line_dropped()` work as for an audio call.
+
 ## API reference
 
 Everything public is in `include/synthmdm.h`. Names start with `sm_` /
@@ -329,6 +338,7 @@ The pointers in an event are valid only during the callback.
 | `sm_hayes_from_dte(h, d, n)` | bytes from the user: commands in command mode, payload online |
 | `sm_hayes_dte_room(h)`, `sm_hayes_cts(h)` | room in the payload queue; CTS (circuit 106) |
 | `sm_hayes_ring(h)` | an incoming ring cycle (call it every ~6 s while ringing); S0 decides auto-answer |
+| `sm_hayes_dtr(h, on)` | DTR from the DTE, for a serial port; acts per `AT&D` |
 | `sm_hayes_line_up(h)` | the number this modem dialled has answered |
 | `sm_hayes_line_busy(h)`, `sm_hayes_line_dropped(h)` | busy tone heard; the far end or the line went away |
 | `sm_hayes_tx(h, out, n)`, `sm_hayes_rx(h, in, n)` | audio, while `sm_hayes_offhook(h)`; the same contract as the modem's |
@@ -336,6 +346,9 @@ The pointers in an event are valid only during the callback.
 | `sm_hayes_offhook(h)`, `sm_hayes_online(h)` | off hook; in data mode rather than command mode |
 | `sm_hayes_dcd(h)`, `sm_hayes_ri(h)` | circuits 109 (per `AT&C`) and 125 |
 | `sm_hayes_modem(h)` | the `sm_modem` of the current call, or NULL: for `sm_modem_bps` and the like |
+| `sm_hayes_data_up(h, bps)` | a data call has connected: `CONNECT bps` (plain `CONNECT` when `bps` is 0) |
+| `sm_hayes_from_line(h, d, n)` | bytes from the far end of a data call; passed to the DTE while online |
+| `sm_hayes_data_call(h)` | non-zero while the current call is a data call |
 | `sm_hayes_free(h)` | |
 
 `sm_hayes_io` callbacks:
@@ -343,10 +356,11 @@ The pointers in an event are valid only during the callback.
 | Callback | Called for | Return |
 |---|---|---|
 | `int dial(ctx, number)` | `ATD`: seize the line and call `number` (the dial string, less a leading `T`/`P`; it can be a host name) | `SM_LINE_UP` (connected now), `SM_LINE_RINGING` (call `sm_hayes_line_up` later) or `SM_LINE_FAIL` (NO DIALTONE) |
-| `int answer(ctx)` | `ATA`, or auto-answer: go off hook | non-zero if the line was taken |
+| `int answer(ctx)` | `ATA`, or auto-answer: go off hook | 0 if the line can't be taken, 1 for an audio call, `SM_LINE_DATA` for a data call |
 | `void hangup(ctx)` | `ATH`, carrier loss, a failed call: go on hook | |
 | `void to_dte(ctx, d, n)` | echo, result codes, received payload | |
 | `void event(ctx, ev)` | optional (NULL): every `sm_modem` event of the call underneath | |
+| `sm_i32 to_line(ctx, d, n)` | optional (NULL): payload to send on a data call | how many bytes were taken; the rest waits |
 
 ## AT commands
 
@@ -362,6 +376,7 @@ The pointers in an event are valid only during the callback.
 | `ATI0` `ATI3` `ATI4` | product, version, protocols in this build |
 | `ATSn=v`, `ATSn?` | S0 auto-answer rings, S2 escape, S3/S4/S5 CR/LF/BS, S7 connect timeout, S10 carrier-loss delay, S12 guard time |
 | `AT&C0/1` | DCD always on / follows the carrier |
+| `AT&D0-3` | when the application reports DTR off (`sm_hayes_dtr`): ignore, command mode, hang up (default), hang up and reset |
 | `AT+MS=<carrier>[,<automode>[,<min>[,<max>]]]` | V.250 modulation: `B103 V21 V22 V22B V23C V29 V32 V32B V34 V90`. Automode 1 negotiates downward from the carrier with V.8 |
 | `AT+ES=1` / `AT+ES=3,0,2` | buffered only / V.42 with detection |
 | `AT+DS=0/3`, `AT+DS44=0/3` | V.42bis / V.44 off or on |
@@ -371,7 +386,7 @@ The pointers in an event are valid only during the callback.
 
 Result codes: `OK CONNECT RING NO CARRIER ERROR NO DIALTONE BUSY`, verbose or
 numeric (`CONNECT <rate>` gives 5, 10, 11, 12, 13, 14 or 15 for the classic
-rates, else 1). Speaker, V.24-circuit and dial-mode commands (`L M &D &K &S`)
+rates, else 1). Speaker, V.24-circuit and dial-mode commands (`L M &K &S`)
 are accepted and ignored. In online command mode, received data is discarded,
 as a Hayes modem does.
 
@@ -473,7 +488,7 @@ Check that your licence allows that before publishing it.
 
 ## Tests
 
-- `make check`: a full call on every protocol between two C modems (V.8,
+- `make check`: data calls through the AT layer (`test/hdata.c`), then a full call on every protocol between two C modems (V.8,
   training, V.42, a banner and an echo), then the two examples, then the
   console scripts in
   `test/console/` (every `+MS` carrier, answer, busy, S7 timeout, escape and

@@ -188,12 +188,19 @@ typedef struct sm_hayes sm_hayes;
 #define SM_LINE_FAIL    0       /* no line: NO DIALTONE                     */
 #define SM_LINE_UP      1       /* the far end is already on the line       */
 #define SM_LINE_RINGING 2       /* call sm_hayes_line_up() when it answers  */
+/* answer() (or dial()) result: a data call, a line that is already a byte
+ * stream such as a telnet connection.  No modem runs: call sm_hayes_data_up()
+ * when the connection is ready, then payload goes through to_line() and
+ * sm_hayes_from_line().  dial() may instead return SM_LINE_RINGING and call
+ * sm_hayes_data_up() in place of sm_hayes_line_up(). */
+#define SM_LINE_DATA    3
 
 typedef struct {
     /* Seize the line and call `number` (ATD; the dial string as typed, less
      * its T/P/W/,/; modifiers' leading T or P).  Return an SM_LINE_ value. */
     int  (*dial)(void *ctx, const char *number);
-    /* Go off hook to answer (ATA, or S0 auto-answer). 0: cannot. */
+    /* Go off hook to answer (ATA, or S0 auto-answer). 0: cannot; 1: an
+     * audio call (the modem starts); SM_LINE_DATA: a data call. */
     int  (*answer)(void *ctx);
     /* Go on hook. */
     void (*hangup)(void *ctx);
@@ -201,6 +208,11 @@ typedef struct {
     void (*to_dte)(void *ctx, const sm_u8 *data, sm_i32 n);
     /* Optional (may be NULL): every event of the modem underneath. */
     void (*event)(void *ctx, const sm_modem_event *ev);
+    /* Data calls only (may be NULL otherwise): payload from the DTE for the
+     * line.  Return how many bytes were taken; the rest stay queued and are
+     * offered again (sm_hayes_dte_room() and CTS fall as the queue fills).
+     * Do not hang up from inside it. */
+    sm_i32 (*to_line)(void *ctx, const sm_u8 *data, sm_i32 n);
 } sm_hayes_io;
 
 sm_hayes *sm_hayes_new(const sm_hayes_io *io, void *ctx);
@@ -217,9 +229,20 @@ sm_i32    sm_hayes_dte_room(const sm_hayes *h);
 int       sm_hayes_cts(const sm_hayes *h);
 /* Line progress, from the application. */
 void      sm_hayes_ring(sm_hayes *h);          /* an incoming ring cycle  */
+/* DTR (circuit 108/2) from the DTE; assumed on until first called.  A drop
+ * acts per AT&D: 0 ignore, 1 to command mode, 2 hang up (the default),
+ * 3 hang up and reset as ATZ.  While it is off, S0 does not auto-answer. */
+void      sm_hayes_dtr(sm_hayes *h, int on);
 void      sm_hayes_line_up(sm_hayes *h);       /* the called end answered */
 void      sm_hayes_line_busy(sm_hayes *h);     /* busy signal heard       */
 void      sm_hayes_line_dropped(sm_hayes *h);  /* far end / line gone     */
+/* A data call is connected (after dial() or answer() gave SM_LINE_RINGING or
+ * SM_LINE_DATA): CONNECT <bps> goes to the DTE and the modem goes online.
+ * bps is only what CONNECT reports.  Ignored if no call is waiting. */
+void      sm_hayes_data_up(sm_hayes *h, sm_i32 bps);
+/* Bytes received on a data call's line, for the DTE. */
+void      sm_hayes_from_line(sm_hayes *h, const sm_u8 *data, sm_i32 n);
+int       sm_hayes_data_call(const sm_hayes *h);
 /* Audio, once off hook: same contract as sm_modem_tx / sm_modem_rx.  Off
  * hook with no modem running, tx gives silence.  The AT layer's clock (S7,
  * S12's guard time) runs on the transmitted samples. */

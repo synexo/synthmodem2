@@ -5,6 +5,10 @@
  * Hayes AT command layer over sm_modem.  The +MS, +ES, +DS, +DS44, +ER and +DR
  * readings follow SynthLink's typed AT line (public/main.js); the basic
  * command set, S registers and result codes are the Hayes / V.250 ones.
+ *
+ * A call can also be a data call: the line is already a byte stream (a telnet
+ * or TCP connection), so no modem runs and payload goes straight between the
+ * DTE and the application (sm_hayes_data_up, to_line, sm_hayes_from_line).
  */
 #include "smcore.h"
 #include <ctype.h>
@@ -22,7 +26,7 @@ static const char *const RTEXT[] = { "OK", "CONNECT", "RING", "NO CARRIER", "ERR
 
 /* what AT commands set; AT&F restores it from the base configuration */
 typedef struct {
-    int echo, verbose, quiet, xlevel, dcd_mode;
+    int echo, verbose, quiet, xlevel, dcd_mode, dtr_mode;
     int s[NSREG];
     sm_protocol carrier; int automode; sm_i32 min_bps, max_bps;
     int es_orig, es_ofb, es_afb;
@@ -35,6 +39,8 @@ struct sm_hayes {
     sm_config base, cfg;
     prof p, stored;
     int state, offhook, line_up;
+    int data;                     /* a data call: no modem, bytes to and from the application */
+    int dtr_off;                  /* the DTE dropped DTR (circuit 108/2) */
     sm_modem *m;
     int pend_drop, pend_code;     /* a modem callback asked to hang up */
     /* command line */
@@ -121,7 +127,7 @@ static void factory(prof *p)
     static const int S[NSREG] = { 0, 0, 43, 13, 10, 8, 2, 50, 2, 6, 14, 95, 50 };
     memset(p, 0, sizeof *p);
     memcpy(p->s, S, sizeof S);
-    p->echo = 1; p->verbose = 1; p->xlevel = 4; p->dcd_mode = 1;
+    p->echo = 1; p->verbose = 1; p->xlevel = 4; p->dcd_mode = 1; p->dtr_mode = 2;
     p->carrier = sm_protocol_available(SM_V90) ? SM_V90 : SM_V22BIS;   /* the best this build has */
     p->automode = 1; p->min_bps = 300; p->max_bps = top_rate(p->carrier);
     p->es_orig = 3; p->es_ofb = 0; p->es_afb = 2;
@@ -168,7 +174,7 @@ static void on_hook(sm_hayes *h, int code)
 {
     int was = h->offhook;
     drop_modem(h);
-    h->state = HS_IDLE; h->offhook = 0; h->line_up = 0;
+    h->state = HS_IDLE; h->offhook = 0; h->line_up = 0; h->data = 0;
     h->pend_drop = 0; h->esc_n = 0; h->p.s[1] = 0;
     if (was && h->io.hangup) h->io.hangup(h->ctx);
     if (code >= 0) result(h, code);
@@ -177,7 +183,7 @@ static void on_hook(sm_hayes *h, int code)
 static void connect_result(sm_hayes *h)
 {
     char b[24];
-    if (h->p.xlevel == 0) { result(h, R_CONNECT); return; }
+    if (h->p.xlevel == 0 || h->bps <= 0) { result(h, R_CONNECT); return; }
     sprintf(b, "CONNECT %ld", (long)h->bps);
     result_text(h, connect_code(h->bps), b);
 }
@@ -223,9 +229,12 @@ static void start_modem(sm_hayes *h, sm_role role)
 
 static void do_answer(sm_hayes *h)
 {
-    if (h->io.answer && !h->io.answer(h->ctx)) { result(h, R_NOCARRIER); return; }
+    int r = h->io.answer ? h->io.answer(h->ctx) : 1;
+    if (!r) { result(h, R_NOCARRIER); return; }
     h->offhook = 1; h->p.s[1] = 0; h->ri_until = h->now;
     h->dial_at = h->now;
+    /* a data call: no modem; wait (under S7) for the application's sm_hayes_data_up */
+    if (r == SM_LINE_DATA) { h->state = HS_DIALING; return; }
     start_modem(h, SM_ANSWER);
 }
 
@@ -360,7 +369,7 @@ static int extended(sm_hayes *h, char *c)
 static void show_profile(sm_hayes *h)
 {
     char b[160]; int k, n;
-    sprintf(b, "E%d Q%d V%d X%d &C%d", h->p.echo, h->p.quiet, h->p.verbose, h->p.xlevel, h->p.dcd_mode);
+    sprintf(b, "E%d Q%d V%d X%d &C%d &D%d", h->p.echo, h->p.quiet, h->p.verbose, h->p.xlevel, h->p.dcd_mode, h->p.dtr_mode);
     info(h, b);
     n = 0;
     for (k = 0; k <= 12; k++) n += sprintf(b + n, "S%02d:%03d ", k, h->p.s[k]);
@@ -400,9 +409,9 @@ static int run_line(sm_hayes *h, char *s)
         case 'O':
             v = num_arg((const char **)&s, 0);
             if (!online || v > 1) return 0;
-            if (v == 1 && !sm_modem_retrain(h->m)) return 0;
+            if (v == 1 && (!h->m || !sm_modem_retrain(h->m))) return 0;   /* a data call has nothing to retrain */
             h->state = HS_ONLINE; h->esc_n = 0; h->dte_last = h->now;
-            if (sm_modem_bps(h->m)) h->bps = sm_modem_bps(h->m);   /* a renegotiation may have moved it */
+            if (h->m && sm_modem_bps(h->m)) h->bps = sm_modem_bps(h->m);   /* a renegotiation may have moved it */
             connect_result(h);
             return 2;
         case 'Z':
@@ -445,7 +454,8 @@ static int run_line(sm_hayes *h, char *s)
             case 'F': if (v) return 0; factory(&h->p); break;
             case 'V': show_profile(h); break;
             case 'W': h->stored = h->p; break;
-            case 'D': case 'K': case 'S': case 'Y': case 'Q': case 'R': break;   /* no V.24 circuits to steer */
+            case 'D': if (v > 3) return 0; h->p.dtr_mode = v; break;
+            case 'K': case 'S': case 'Y': case 'Q': case 'R': break;   /* no V.24 circuits to steer */
             default: return 0;
             }
             break;
@@ -505,6 +515,18 @@ static void queue_dte(sm_hayes *h, const sm_u8 *d, sm_i32 n)
     while (n-- > 0 && h->ql < QCAP) { h->q[(h->qh + h->ql) % QCAP] = *d++; h->ql++; }
 }
 
+/* A data call's queued payload goes to the application, as much as it takes. */
+static void flush_data(sm_hayes *h)
+{
+    while (h->data && h->ql && h->io.to_line) {
+        sm_i32 run = SM_MIN(h->ql, QCAP - h->qh), took = h->io.to_line(h->ctx, h->q + h->qh, run);
+        if (took <= 0) break;
+        if (took > run) took = run;
+        h->qh = (h->qh + took) % QCAP; h->ql -= took;
+        if (took < run) break;
+    }
+}
+
 /* online: payload, watching for S2 three times between guard times */
 static void online_byte(sm_hayes *h, sm_u8 c)
 {
@@ -522,7 +544,11 @@ static void online_byte(sm_hayes *h, sm_u8 c)
 void sm_hayes_from_dte(sm_hayes *h, const sm_u8 *d, sm_i32 n)
 {
     sm_i32 i;
-    if (h->state == HS_ONLINE) { for (i = 0; i < n; i++) online_byte(h, d[i]); return; }
+    if (h->state == HS_ONLINE) {
+        for (i = 0; i < n; i++) online_byte(h, d[i]);
+        flush_data(h);
+        return;
+    }
     for (i = 0; i < n; i++) {
         int c = d[i];
         /* any key aborts a call that is still being set up */
@@ -562,7 +588,29 @@ void sm_hayes_ring(sm_hayes *h)
     h->p.s[1]++;
     h->ri_until = h->now + 2000;
     result(h, R_RING);
+    if (h->dtr_off && h->p.dtr_mode >= 2) return;    /* no auto-answer with DTR off */
     if (h->p.s[0] && h->p.s[1] >= h->p.s[0]) do_answer(h);
+}
+
+void sm_hayes_dtr(sm_hayes *h, int on)
+{
+    int was_off = h->dtr_off;
+    h->dtr_off = !on;
+    if (!on && !was_off) {
+        switch (h->p.dtr_mode) {
+        case 1:                                   /* &D1: back to command mode */
+            if (h->state == HS_ONLINE) { h->esc_n = 0; h->state = HS_ONLINE_CMD; result(h, R_OK); }
+            break;
+        case 2:                                   /* &D2: hang up */
+            if (h->offhook) on_hook(h, R_NOCARRIER);
+            break;
+        case 3:                                   /* &D3: hang up and reset, as ATZ */
+            if (h->offhook) on_hook(h, -1);
+            h->p = h->stored;
+            break;
+        default: break;                           /* &D0: ignored */
+        }
+    }
 }
 
 void sm_hayes_line_up(sm_hayes *h)
@@ -594,6 +642,7 @@ static void after_audio(sm_hayes *h)
         h->esc_n = 0; h->state = HS_ONLINE_CMD;
         result(h, R_OK);
     }
+    flush_data(h);
     /* feed the modem a quarter second ahead, so DTE flow control means something */
     if (h->m && h->ql && sm_modem_connected(h->m)) {
         sm_i32 bps = sm_modem_bps(h->m), lim = SM_MAX(64, bps / 32), room = lim - sm_modem_tx_pending(h->m);
@@ -631,6 +680,23 @@ void sm_hayes_tick(sm_hayes *h, sm_i32 ms)
     h->now += ms;
     after_audio(h);
 }
+
+void sm_hayes_data_up(sm_hayes *h, sm_i32 bps)
+{
+    if (h->state != HS_DIALING || h->m) return;
+    h->data = 1; h->line_up = 1;
+    h->bps = bps > 0 ? bps : 0;
+    connect_result(h);
+    h->state = HS_ONLINE; h->esc_n = 0; h->dte_last = h->now;
+}
+
+void sm_hayes_from_line(sm_hayes *h, const sm_u8 *d, sm_i32 n)
+{
+    /* in online command mode received data is discarded, as for a modem call */
+    if (h->data && h->state == HS_ONLINE && h->io.to_dte && n > 0) h->io.to_dte(h->ctx, d, n);
+}
+
+int sm_hayes_data_call(const sm_hayes *h) { return h->data; }
 
 int sm_hayes_offhook(const sm_hayes *h) { return h->offhook; }
 int sm_hayes_online(const sm_hayes *h) { return h->state == HS_ONLINE; }

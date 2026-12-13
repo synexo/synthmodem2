@@ -42,10 +42,15 @@ endif()
 
 add_library(sm2core STATIC
   src/config.c
+  src/conn.c
+  src/dte_dev.c
   src/dte_stdio.c
+  src/far.c
   src/line_echo.c
+  src/line_net.c
   src/log.c
   src/loop.c
+  src/net.c
   src/phonebook.c
   src/plat.c
   src/port.c)
@@ -69,7 +74,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo)
+  foreach(t config phonebook echo net dte)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)

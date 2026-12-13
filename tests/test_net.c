@@ -160,7 +160,7 @@ int main(void)
     sm2_exchange *x;
     sm2_loop *loop;
     sm2_port *port, *bport, *lport;
-    char err[300], cfgtext[600], dial[64];
+    char err[300], cfgtext[800], dial[64];
     int bbs_port, dead_port, lport_no;
     sm2_sock tmp;
     static const unsigned char WILL_TTYPE[] = { 255, 251, 24 };
@@ -195,7 +195,9 @@ int main(void)
              "[hunt nodes]\nports = node1 node2\n"
              "[listen bbs]\naddress = 127.0.0.1:0\ntarget = hunt:nodes\n"
              "[port node1]\ninit = S0=1+MS=V22B\n"
-             "[port node2]\ninit = S0=1+MS=V22B\n", bbs_port, dead_port);
+             "[port node2]\ninit = S0=1+MS=V22B\n"
+             "[listen pipe]\naddress = 127.0.0.1:0\ntarget = port:node3\nmode = raw\n"
+             "[port node3]\ninit = S0=1+MS=V22B\n", bbs_port, dead_port);
     CHECK(sm2_cfg_load_string(c, cfgtext, "t", err, sizeof err) == 0);
     pb = sm2_phonebook_new(c, err, sizeof err);
     CHECK(pb != NULL);
@@ -330,6 +332,24 @@ int main(void)
         CHECK(strstr(n2.seen, "NO CARRIER") || run_until(&n2, NULL, "NO CARRIER", 30));
         sm2_port_free(p1);
         sm2_port_free(p2);
+    }
+
+    /* ---- a raw listener holds what a program pipes in before the modems connect ---- */
+    {
+        static harness n3;
+        sm2_port *p3 = sm2_port_new(x, "node3", c, "port node3", err, sizeof err);
+        int lp = sm2_exchange_listen_port(x, "pipe");
+        CHECK(p3 && lp > 0);
+        h_attach(&n3, loop, p3);
+        sm2_port_init(p3);
+        h_clear(&n3);
+        CHECK(caller_call(&c1, loop, lp) == 0);
+        caller_say(&c1, "piped at once");          /* sent while the call still rings */
+        CHECK(run_until(&n3, NULL, "CONNECT 2400", 40));
+        CHECK(run_until(&n3, NULL, "piped at once", 10));
+        caller_hangup(&c1);
+        CHECK(run_until(&n3, NULL, "NO CARRIER", 30));
+        sm2_port_free(p3);
     }
 
     (void)dial;

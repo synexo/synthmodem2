@@ -505,7 +505,7 @@ static void on_accept(void *ctx, sm2_sock ls)
         return;
     }
     LOGI(l->name, "caller %s", peer);
-    e = sm2_bridge_caller(l->x->loop, conn, l->bypass, &l->active);
+    e = sm2_bridge_caller(l->x->loop, conn, l->bypass, l->raw, &l->active);
     if (!sm2_exchange_dial(l->x, e, l->target, err, sizeof err)) sm2_bridge_caller_failed(e, err);
 }
 

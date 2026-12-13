@@ -622,7 +622,6 @@ int main(void)
         for (k = 0; k < 8; k++) v = v & 1 ? (v >> 1) ^ 0x8408 : v >> 1;
         fcstab[i] = v;
     }
-    sm2_plat_init();
     loop = sm2_loop_new(1);
     host_start(loop);
     sm2_loop_add_ticker(loop, 20, line_tick, NULL);

@@ -70,11 +70,11 @@ Built in steps, one pull request each:
 | 8 | Dial-up networking: PPP and SLIP servers that put a computer that dials in on the network, through this machine's own sockets, with no root | done |
 | 9 | Caller ID: every call carries the caller's number and name, which a rung port shows between the first and second ring under `AT+VCID` | done |
 | 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | done |
-| 11 | Dialling out over TLS and SSH: the gateway modem's data to a telnet BBS over TLS, or an SSH login with a terminal | this step |
+| 11 | Dialling out over TLS and SSH: the gateway modem's data to a telnet BBS over TLS, or an SSH login with a terminal | done |
+| 12 | A load benchmark: how many calls at once one CPU core carries, for each modulation | this step |
 
-Close behind, with its place in the design already: a load benchmark of
-calls per CPU. DOS builds of the server are not
-planned for now; the library itself still builds for DOS (see its README).
+DOS builds of the server are not planned for now; the library itself still
+builds for DOS (see its README).
 
 ## Building
 
@@ -141,7 +141,42 @@ synthmodem2 --check -c FILE        check a configuration file and exit
 synthmodem2 -v                     more logging (-q for errors only)
 synthmodem2 --fast                 virtual time: calls run as fast as the CPU allows
 synthmodem2 --list-audio           list the sound devices the speaker and sound lines can use
+synthmodem2 --bench [CALLS[,MOD[,SECS]]]   how many calls at once one CPU core carries
 ```
+
+### How many calls a machine carries
+
+Every audio call runs one or two whole modems in software, so the number of
+calls at once is set by the CPU. `--bench` measures it on the machine at
+hand: it places CALLS calls (8 by default) to the echo service at once, with
+both modems held to MOD (`V32B` by default), waits until every call has
+connected, then sends data through them all for SECS seconds of line time (20)
+and times the CPU it took. No configuration file, network or sound card is
+used.
+
+```
+$ synthmodem2 --bench 8,V34,10
+all connected (CONNECT 33600) after 12.0 s of line, 3.30 s of CPU
+10 s of line took 0.72 s of CPU: 13.9x real time
+one core keeps up with about 110 such calls at once (220 modems)
+data: 250368 bytes sent, 245776 echoed back; 8 of 8 calls carried it
+```
+
+On one core of a small cloud machine (a release build), a call with both
+modems emulated costs very different amounts by modulation:
+
+| Modulation | Calls per core |
+|---|---|
+| V.22bis (2400) | about 330 |
+| V.34 (33600) | about 110 |
+| V.32bis (14400) | about 8 |
+
+V.32bis is by far the dearest, at about 14 times the CPU of a V.34 call. Training costs more than data: V.34's first 12 seconds take
+about four times the CPU of the same time carrying data, so many calls that
+connect at the same moment need headroom. A call to a real modem (a SIP line,
+a sound card, a serial port in bypass) runs one emulated modem, not two, so it
+should cost about half. All calls run on the one loop thread, so a machine with more
+cores carries no more calls yet.
 
 ### Listening
 
@@ -681,6 +716,7 @@ src/                 the server
   audio_ma.c         the sound devices, through miniaudio (audio_none.c without it)
   tones.c            dial tone, DTMF, ring-back and busy
   record.c           recording calls to WAV
+  bench.c            --bench: calls per CPU core
   conn.c, net.c      TCP connections, with telnet; sockets and name lookup
   tls.c, ssh.c       TLS and SSH under a connection (secure.h), each optional
   dte.h, dte_*.c     DTE sides: the console; serial, pty and TCP

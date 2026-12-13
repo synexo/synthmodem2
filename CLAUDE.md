@@ -110,7 +110,12 @@ matters as much as the call.
   ordinary connection. Both libraries are optional and found at configure
   time (`SM2_HAVE_OPENSSL`, `SM2_HAVE_LIBSSH`): code must build and refuse
   the call cleanly without them. An SSH login is driven over the line after
-  CONNECT; passwords are never logged and are wiped once used.
+  CONNECT; passwords are never logged and are wiped once used. libssh reads
+  the socket inside its other calls, so a secure end's `pending()` must
+  report data it has buffered; the socket alone will not wake the loop.
+- **`--bench`** (`bench.c`) measures calls per CPU core on the echo service.
+  Run it on a release build before and after any change to a modulation's
+  DSP; V.32bis is the dearest by far.
 - **Third-party code** is kept unmodified under `third_party/` and compiled
   with warnings off in its own target.
 - **Caller ID** travels with the call: an end sets `cid_number` and

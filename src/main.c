@@ -25,6 +25,7 @@
 #include "sound.h"
 #include "record.h"
 #include "speaker.h"
+#include "bench.h"
 #include "secure.h"
 #include "version.h"
 
@@ -42,6 +43,9 @@ static void usage(FILE *f)
         "      --fast          virtual time: calls run as fast as the CPU allows\n"
         "      --check         read the configuration, say what would run, and exit\n"
         "      --list-audio    list the sound devices the speaker and sound lines can name\n"
+        "      --bench [CALLS[,MOD[,SECS]]]\n"
+        "                      how many calls one core carries: CALLS calls at once\n"
+        "                      (default 8) of modulation MOD (V32B) for SECS s (20)\n"
         "  -V, --version       print the version\n"
         "  -h, --help          this text\n"
         "\n"
@@ -72,7 +76,8 @@ int main(int argc, char **argv)
     sm2_sound *sounds[MAX_PORTS] = { 0 };
     sm2_dte_stdio *console = NULL;
     sm2_dte *dtes[MAX_PORTS] = { 0 };
-    int console_used = 0;
+    int console_used = 0, bench = 0;
+    const char *bench_spec = NULL;
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -83,6 +88,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--fast")) fast = 1;
         else if (!strcmp(a, "--check")) check = 1;
         else if (!strcmp(a, "--list-audio")) list_audio = 1;
+        else if (!strcmp(a, "--bench")) {
+            bench = 1;
+            if (i + 1 < argc && argv[i + 1][0] != '-') bench_spec = argv[++i];
+        }
         else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
             printf("synthmodem2 %s (%s)\n", SM2_VERSION, sm_version());
             printf("dialling out: %s\n", sm2_sec_features());
@@ -92,6 +101,15 @@ int main(int argc, char **argv)
     }
 
     if (list_audio) return sm2_audiodev_list(stdout) < 0 ? 1 : 0;
+    if (bench) {
+        sm2_bench_opts bo;
+        if (sm2_bench_parse(bench_spec, &bo, err, sizeof err)) { fprintf(stderr, "synthmodem2: %s\n", err); return 2; }
+        sm2_plat_init();
+        sm2_log_init(verbose ? SM_LOG_INFO + verbose - 1 : SM_LOG_ERROR);
+        rc = sm2_bench_run(&bo, stdout);
+        sm2_plat_done();
+        return rc;
+    }
 
     if (sm2_plat_init()) { fprintf(stderr, "synthmodem2: network start-up failed\n"); return 1; }
 

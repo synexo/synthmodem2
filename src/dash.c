@@ -371,11 +371,12 @@ static int b64val(int ch)
 /* Base64 into out (NUL-terminated); -1 if it is not base64 or too long. */
 static int b64decode(const char *in, char *out, int len)
 {
-    int acc = 0, bits = 0, n = 0;
+    unsigned acc = 0;
+    int bits = 0, n = 0;
     for (; *in && *in != '='; in++) {
         int v = b64val((unsigned char)*in);
         if (v < 0) return -1;
-        acc = (acc << 6) | v;
+        acc = ((acc << 6) | (unsigned)v) & 0xffffu;   /* only the last 12 bits are ever read */
         bits += 6;
         if (bits >= 8) {
             bits -= 8;

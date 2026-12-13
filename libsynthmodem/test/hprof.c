@@ -4,7 +4,8 @@
  *
  * Profiles in the AT layer: the speaker settings, two stored profiles
  * (&W0/&W1, Z0/Z1), &Y and a plain ATZ, &V, the text an application keeps
- * between runs, and the profile_saved callback.
+ * between runs, the profile_saved callback, &K flow control, and what W0 to
+ * W2 report on a connection against a locked serial rate.
  */
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +20,7 @@ static void to_dte(void *ctx, const sm_u8 *d, sm_i32 n)
     if (ndte + n < (int)sizeof dte) { memcpy(dte + ndte, d, (size_t)n); ndte += (int)n; dte[ndte] = 0; }
 }
 static void saved(void *ctx) { (void)ctx; saves++; }
+static int dial(void *ctx, const char *n) { (void)ctx; (void)n; return SM_LINE_RINGING; }
 static void check(int ok, const char *what)
 {
     if (!ok) { printf("FAIL: %s\n  dte: [%s]\n", what, dte); fails++; }
@@ -108,6 +110,44 @@ int main(void)
     clear();
     sm_hayes_profile_set(h2, 0, "E0V0");
     check(ndte == 0, "loading says nothing to the DTE");
+
+    /* &K flow control, kept in a profile */
+    sm_hayes_reset(h2);
+    type(h2, "AT&F\r");
+    check(sm_hayes_flow(h2) == 3, "factory &K3");
+    type(h2, "AT&K4\r");
+    check(strstr(dte, "OK") && sm_hayes_flow(h2) == 4, "&K4");
+    type(h2, "AT&K2\r");
+    check(strstr(dte, "ERROR") && sm_hayes_flow(h2) == 4, "&K2 is an error");
+    type(h2, "AT&K0&W0\r");
+    sm_hayes_profile_get(h2, 0, t0, sizeof t0);
+    check(strstr(t0, "&K0") != NULL, "&K in the profile text");
+    type(h2, "AT&K3Z0\r");
+    check(sm_hayes_flow(h2) == 0, "&K comes back with the profile");
+
+    /* W: what CONNECT reports, with and without a locked serial rate */
+    sm_hayes_free(h2);
+    io.dial = dial;
+    h2 = sm_hayes_new(&io, NULL);
+    type(h2, "ATDT1\r");
+    clear(); sm_hayes_data_up(h2, 2400);
+    check(strstr(dte, "CONNECT 2400") != NULL, "W2 with no locked rate: the line rate");
+    sm_hayes_dtr(h2, 0); sm_hayes_dtr(h2, 1);
+    sm_hayes_set_dte_rate(h2, 38400);
+    type(h2, "ATW0DT1\r");
+    clear(); sm_hayes_data_up(h2, 2400);
+    check(strstr(dte, "CONNECT 38400") != NULL, "W0: the serial rate");
+    sm_hayes_dtr(h2, 0); sm_hayes_dtr(h2, 1);
+    type(h2, "ATW1DT1\r");
+    clear(); sm_hayes_data_up(h2, 2400);
+    check(strstr(dte, "CARRIER 2400") && strstr(dte, "PROTOCOL: NONE") && strstr(dte, "CONNECT 38400"), "W1: carrier, protocol, serial rate");
+    sm_hayes_dtr(h2, 0); sm_hayes_dtr(h2, 1);
+    type(h2, "ATW2DT1\r");
+    clear(); sm_hayes_data_up(h2, 2400);
+    check(strstr(dte, "CONNECT 2400") && !strstr(dte, "CARRIER"), "W2: the line rate");
+    sm_hayes_dtr(h2, 0); sm_hayes_dtr(h2, 1);
+    type(h2, "ATW3\r");
+    check(strstr(dte, "ERROR") != NULL, "W3 is an error");
 
     sm_hayes_free(h2);
     sm_hayes_free(h);

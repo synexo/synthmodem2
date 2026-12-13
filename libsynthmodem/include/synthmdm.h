@@ -263,6 +263,14 @@ int       sm_hayes_ri(const sm_hayes *h);
  * M0 off, M1 on until carrier, M2 always, M3 on after dialling until
  * carrier; L0 to L3 quiet to loud. */
 void      sm_hayes_speaker(const sm_hayes *h, int *mode, int *level);
+/* Flow control between the DTE and the modem, AT&K: 0 none, 3 RTS/CTS (the
+ * default), 4 XON/XOFF.  The application applies it to its serial port. */
+int       sm_hayes_flow(const sm_hayes *h);
+/* The serial rate the application locked the DTE port at, 0 (the default) for
+ * none.  ATW0 and ATW1 report it in CONNECT; ATW2 (the default) and a modem
+ * with no locked rate report the line rate.  ATW1 also gives CARRIER <rate>
+ * and PROTOCOL: LAPM or NONE before CONNECT. */
+void      sm_hayes_set_dte_rate(sm_hayes *h, sm_i32 bps);
 /* Profiles.  Two stored profiles (AT&W0/&W1, ATZ0/Z1) and the one AT&Y picks
  * for power-on, which a plain ATZ loads.  A profile travels as AT command text that rebuilds it from
  * factory settings.  which: 0 or 1 a stored profile, -1 (get only) the active

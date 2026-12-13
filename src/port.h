@@ -59,6 +59,13 @@ void        sm2_port_init(sm2_port *p);
 void        sm2_port_dtr(sm2_port *p, int on);
 int         sm2_port_dcd(const sm2_port *p);
 int         sm2_port_ri(const sm2_port *p);
+/* Bytes the modem can take from the DTE now: a DTE stops reading when it is
+ * 0, so a serial port's own flow control holds the other side back. */
+int         sm2_port_dte_room(const sm2_port *p);
+/* AT&K: 0 none, 3 RTS/CTS, 4 XON/XOFF, for a serial DTE to apply. */
+int         sm2_port_flow(const sm2_port *p);
+/* The serial rate the DTE is locked at (0 for none), which ATW0/W1 report. */
+void        sm2_port_set_dte_rate(sm2_port *p, long bps);
 
 int         sm2_port_offhook(const sm2_port *p);
 int         sm2_port_online(const sm2_port *p);

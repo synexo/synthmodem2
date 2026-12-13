@@ -30,7 +30,7 @@
 #endif
 
 #define OUTCAP 65536
-#define LINES_MS 50
+#define TICK_MS 20      /* serial lines, flow control, reading again after a pause */
 
 enum { K_SERIAL, K_PTY, K_TCP };
 
@@ -44,6 +44,8 @@ struct sm2_dte {
     unsigned char out[OUTCAP];
     int oh, ol, wwatch;
     int lines, ticker, last_dcd, last_dsr;
+    int flow;                 /* serial: the AT&K setting applied to the port, -1 before the first */
+    int paused;               /* not reading: the modem has no room for more */
 #ifdef _WIN32
     HANDLE com;               /* serial */
     sm2_sock feed;            /* the reader thread's end of the pair */
@@ -133,11 +135,19 @@ static int room(void *ctx) { return OUTCAP - ((sm2_dte *)ctx)->ol; }
 
 static void tcp_detach(sm2_dte *d);
 
+/* Read no more than the modem can take.  When it is full we stop reading, and
+ * the bytes wait in the device: a serial port with flow control then holds the
+ * other side back, and TCP closes its window.  The ticker reads again. */
 static void on_input(void *ctx, sm2_sock s)
 {
     sm2_dte *d = (sm2_dte *)ctx;
     unsigned char buf[1024];
-    int n = sm2_sock_read(s, buf, sizeof buf);
+    int want = sm2_port_dte_room(d->port), n;
+    if (want <= 0) {
+        if (!d->paused) { sm2_loop_unwatch_read(d->loop, s); d->paused = 1; LOGD(d->tag, "modem full: input waits"); }
+        return;
+    }
+    n = sm2_sock_read(s, buf, want < (int)sizeof buf ? want : (int)sizeof buf);
     if (n < 0 && sm2_sock_would_block()) return;
     if (n <= 0) {
         if (d->kind == K_TCP) { tcp_detach(d); return; }
@@ -160,6 +170,7 @@ static void tcp_detach(sm2_dte *d)
     sm2_loop_unwatch(d->loop, d->fd);
     sm2_sock_close(d->fd);
     d->fd = SM2_BAD_SOCK;
+    d->paused = 0;
     d->wwatch = 0;
     d->ol = 0;
     sm2_port_dtr(d->port, 0);
@@ -179,6 +190,7 @@ static void tcp_accept(void *ctx, sm2_sock l)
     LOGI(d->tag, "DTE %s connected", peer);
     d->fd = s;
     d->oh = d->ol = 0;
+    d->paused = 0;
     sm2_loop_watch(d->loop, s, on_input, d);
     sm2_port_dtr(d->port, 1);
 }
@@ -205,13 +217,62 @@ static int get_dsr_pin(sm2_dte *d)
 }
 #endif
 
-static void lines_tick(void *ctx, long long now)
+/* AT&K on the serial port: 0 none, 3 RTS/CTS, 4 XON/XOFF.  With RTS/CTS the
+ * driver holds our output while the other side drops its RTS (our CTS), and
+ * drops our RTS while our input waits unread. */
+#ifdef _WIN32
+static void apply_flow(sm2_dte *d, int k)
+{
+    DCB dcb;
+    memset(&dcb, 0, sizeof dcb);
+    dcb.DCBlength = sizeof dcb;
+    if (!GetCommState(d->com, &dcb)) return;
+    dcb.fOutxCtsFlow = k == 3;
+    dcb.fRtsControl = k == 3 ? RTS_CONTROL_HANDSHAKE : RTS_CONTROL_ENABLE;
+    dcb.fOutX = dcb.fInX = k == 4;
+    dcb.XonChar = 0x11;
+    dcb.XoffChar = 0x13;
+    dcb.XonLim = 512;
+    dcb.XoffLim = 512;
+    if (!SetCommState(d->com, &dcb)) LOGW(d->tag, "cannot set flow control");
+}
+#else
+static void apply_flow(sm2_dte *d, int k)
+{
+    struct termios t;
+    if (tcgetattr(d->fd, &t)) return;
+    t.c_cflag &= ~(tcflag_t)CRTSCTS;
+    t.c_iflag &= ~(tcflag_t)(IXON | IXOFF | IXANY);
+    if (k == 3) t.c_cflag |= CRTSCTS;
+    if (k == 4) t.c_iflag |= IXON | IXOFF;
+    t.c_cc[VSTART] = 0x11;
+    t.c_cc[VSTOP] = 0x13;
+    if (tcsetattr(d->fd, TCSANOW, &t)) LOGW(d->tag, "cannot set flow control: %s", strerror(errno));
+}
+#endif
+
+static void dte_tick(void *ctx, long long now)
 {
     sm2_dte *d = (sm2_dte *)ctx;
-    int dcd = sm2_port_dcd(d->port), dsr = get_dsr_pin(d);
     (void)now;
-    if (dcd != d->last_dcd) { set_dtr_pin(d, dcd); d->last_dcd = dcd; }
-    if (dsr != d->last_dsr) { sm2_port_dtr(d->port, dsr); d->last_dsr = dsr; }
+    if (d->paused && d->fd != SM2_BAD_SOCK && sm2_port_dte_room(d->port) >= 256) {
+        d->paused = 0;
+        sm2_loop_watch(d->loop, d->fd, on_input, d);
+    }
+    if (d->kind != K_SERIAL) return;
+    {
+        int k = sm2_port_flow(d->port);
+        if (k != d->flow) {
+            apply_flow(d, k);
+            if (d->flow >= 0) LOGI(d->tag, "flow control %s", k == 3 ? "RTS/CTS" : k == 4 ? "XON/XOFF" : "off");
+            d->flow = k;
+        }
+    }
+    if (d->lines) {
+        int dcd = sm2_port_dcd(d->port), dsr = get_dsr_pin(d);
+        if (dcd != d->last_dcd) { set_dtr_pin(d, dcd); d->last_dcd = dcd; }
+        if (dsr != d->last_dsr) { sm2_port_dtr(d->port, dsr); d->last_dsr = dsr; }
+    }
 #ifdef _WIN32
     if (d->wbusy || d->ol) com_flush(d);
 #endif
@@ -419,6 +480,8 @@ sm2_dte *sm2_dte_open(sm2_loop *loop, sm2_port *port, const char *spec,
     if (!strncmp(spec, "serial:", 7)) {
         d->kind = K_SERIAL;
         if (open_serial(d, arg, baud, err, errlen)) goto fail;
+        d->flow = -1;
+        sm2_port_set_dte_rate(port, baud);    /* a locked rate, for ATW0 and ATW1 */
         LOGI(d->tag, "serial port %s at %ld baud%s", arg, baud, d->lines ? ", with DTR and DCD" : "");
     } else if (!strncmp(spec, "pty:", 4)) {
         d->kind = K_PTY;
@@ -448,14 +511,9 @@ sm2_dte *sm2_dte_open(sm2_loop *loop, sm2_port *port, const char *spec,
     o.ctx = d;
     sm2_port_set_dte(port, &o);
     if (d->fd != SM2_BAD_SOCK) sm2_loop_watch(loop, d->fd, on_input, d);
-    if (d->lines) {
-        d->last_dcd = -1;
-        d->last_dsr = -1;
-        d->ticker = sm2_loop_add_ticker(loop, LINES_MS, lines_tick, d);
-    }
-#ifdef _WIN32
-    else if (d->kind == K_SERIAL) d->ticker = sm2_loop_add_ticker(loop, 20, lines_tick, d);
-#endif
+    d->last_dcd = -1;
+    d->last_dsr = -1;
+    d->ticker = sm2_loop_add_ticker(loop, TICK_MS, dte_tick, d);
     return d;
 fail:
     free(d);

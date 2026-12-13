@@ -302,6 +302,9 @@ void sm2_port_from_dte(sm2_port *p, const unsigned char *data, int n)
 void sm2_port_dtr(sm2_port *p, int on) { sm_hayes_dtr(p->h, on); }
 int  sm2_port_dcd(const sm2_port *p) { return sm_hayes_dcd(p->h); }
 int  sm2_port_ri(const sm2_port *p) { return sm_hayes_ri(p->h); }
+int  sm2_port_dte_room(const sm2_port *p) { return (int)sm_hayes_dte_room(p->h); }
+int  sm2_port_flow(const sm2_port *p) { return sm_hayes_flow(p->h); }
+void sm2_port_set_dte_rate(sm2_port *p, long bps) { sm_hayes_set_dte_rate(p->h, (sm_i32)bps); }
 int  sm2_port_offhook(const sm2_port *p) { return sm_hayes_offhook(p->h); }
 int  sm2_port_online(const sm2_port *p) { return sm_hayes_online(p->h); }
 int  sm2_port_listen_port(const sm2_port *p) { return p->has_listener ? sm2_exchange_listen_port(p->x, p->name) : -1; }

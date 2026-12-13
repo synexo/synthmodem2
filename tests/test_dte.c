@@ -4,10 +4,16 @@
  *
  * DTE sides: a TCP DTE (as DOSBox's nullmodem connects) gets AT replies and
  * raises and drops DTR as clients come and go; a second client is turned
- * away.  On POSIX, a pseudo-terminal behind a symlink does the same.
+ * away.  On POSIX, a pseudo-terminal behind a symlink does the same, and a
+ * pty's slave stands in for a serial port: AT&K sets its flow control, ATW0
+ * reports the locked rate, and a burst bigger than the modem's queue waits
+ * in the device rather than being lost.
  */
 #ifndef _WIN32
 #  define _POSIX_C_SOURCE 200809L
+#  define _XOPEN_SOURCE 700
+#  define _DEFAULT_SOURCE        /* CRTSCTS and cfmakeraw on glibc */
+#  define _DARWIN_C_SOURCE       /* and on macOS */
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +28,9 @@
 
 #ifndef _WIN32
 #  include <fcntl.h>
+#  include <termios.h>
 #  include <unistd.h>
+
 #endif
 
 typedef struct {
@@ -77,6 +85,23 @@ static int cl_connect(client_t *c, sm2_loop *loop, int port)
 }
 
 static void cl_send(client_t *c, const char *s) { sm2_sock_write(c->s, s, (int)strlen(s)); }
+
+#ifndef _WIN32
+/* run the loop a little and read what the DTE side got */
+static int pump(client_t *c, int fd, char *got, int *n, int cap)
+{
+    int r;
+    cl_wait(c, "\x01never", 20);
+    r = (int)read(fd, got + *n, (size_t)(cap - 1 - *n));
+    if (r > 0) { *n += r; got[*n] = 0; }
+    return r;
+}
+static int pump_for(client_t *c, int fd, char *got, int *n, int cap, const char *want, int tries)
+{
+    while (tries-- > 0 && !strstr(got, want)) pump(c, fd, got, n, cap);
+    return strstr(got, want) != NULL;
+}
+#endif
 
 int main(void)
 {
@@ -155,6 +180,62 @@ int main(void)
             CHECK(access(link, F_OK) != 0);      /* the link is removed */
         } else fprintf(stderr, "%s\n", err);
         sm2_port_free(port);
+    }
+    /* ---- a pty slave as the serial port ---- */
+    {
+        static char got[16384];
+        static char burst[6000];
+        char spec[300];
+        struct termios t;
+        const char *slave;
+        int m = posix_openpt(O_RDWR | O_NOCTTY), n = 0, sent = 0, i, echoed = 0;
+        CHECK(m >= 0 && grantpt(m) == 0 && unlockpt(m) == 0 && (slave = ptsname(m)) != NULL);
+        fcntl(m, F_SETFL, fcntl(m, F_GETFL, 0) | O_NONBLOCK);
+        sm2_cfg_load_string(cfg, "[port ser]\nbaud = 19200\n", "t2", err, sizeof err);
+        port = sm2_port_new(x, "ser", cfg, "port ser", err, sizeof err);
+        snprintf(spec, sizeof spec, "serial:%s", slave);
+        d = sm2_dte_open(loop, port, spec, cfg, "port ser", err, sizeof err);
+        CHECK(d != NULL);
+        if (d) {
+            /* a raw master side: no echo or line editing between the test and the modem */
+            if (tcgetattr(m, &t) == 0) { cfmakeraw(&t); }
+            pump(&a, m, got, &n, sizeof got);
+            CHECK(tcgetattr(m, &t) == 0 && (t.c_cflag & CRTSCTS) && !(t.c_iflag & IXON));   /* factory &K3 */
+            CHECK(write(m, "AT&K4\r", 6) == 6);
+            CHECK(pump_for(&a, m, got, &n, sizeof got, "OK", 50));
+            pump(&a, m, got, &n, sizeof got);
+            CHECK(tcgetattr(m, &t) == 0 && !(t.c_cflag & CRTSCTS) && (t.c_iflag & IXON) && (t.c_iflag & IXOFF));
+            n = 0; got[0] = 0;
+            CHECK(write(m, "AT&K0W0+MS=V22B\r", 16) == 16);
+            CHECK(pump_for(&a, m, got, &n, sizeof got, "OK", 50));
+            pump(&a, m, got, &n, sizeof got);
+            CHECK(tcgetattr(m, &t) == 0 && !(t.c_cflag & CRTSCTS) && !(t.c_iflag & IXON));
+            /* W0: CONNECT gives the locked serial rate, not the line rate */
+            n = 0; got[0] = 0;
+            CHECK(write(m, "ATDT1\r", 6) == 6);
+            CHECK(pump_for(&a, m, got, &n, sizeof got, "CONNECT 19200", 2500));
+            /* a burst bigger than the modem's queue: none of it is lost */
+            {   /* not compressible, so it really is more than the queue */
+                unsigned long r = 12345;
+                for (i = 0; i < (int)sizeof burst; i++) { r = r * 1103515245UL + 12345UL; burst[i] = (char)((r >> 16) & 0xff); }
+            }
+            n = 0; got[0] = 0;
+            for (i = 0; i < 6000 && echoed < (int)sizeof burst; i++) {
+                if (sent < (int)sizeof burst) {
+                    int w = (int)write(m, burst + sent, sizeof burst - (size_t)sent);
+                    if (w > 0) sent += w;
+                }
+                pump(&a, m, got, &n, sizeof got);
+                echoed = n;
+            }
+            CHECK(sent == (int)sizeof burst);
+            CHECK(echoed == (int)sizeof burst);
+            CHECK(n >= (int)sizeof burst && memcmp(got, burst, sizeof burst) == 0);
+            if (echoed != (int)sizeof burst) fprintf(stderr, "sent %d, echoed %d\n", sent, echoed);
+            sm2_dte_free(d);
+        } else fprintf(stderr, "%s\n", err);
+        sm2_port_free(port);
+        if (m >= 0) close(m);
     }
 #endif
 

@@ -28,6 +28,8 @@ static const char *const RTEXT[] = { "OK", "CONNECT", "RING", "NO CARRIER", "ERR
 typedef struct {
     int echo, verbose, quiet, xlevel, dcd_mode, dtr_mode;
     int speaker, volume;          /* M and L: the application plays the call audio */
+    int flow;                     /* &K: 0 none, 3 RTS/CTS, 4 XON/XOFF; the application applies it */
+    int wmode;                    /* W: what a connection reports (0 DTE rate, 1 carrier and protocol, 2 line rate) */
     int s[NSREG];
     sm_protocol carrier; int automode; sm_i32 min_bps, max_bps;
     int es_orig, es_ofb, es_afb;
@@ -55,6 +57,8 @@ struct sm_hayes {
     /* DTE-to-line queue */
     sm_u8 q[QCAP]; sm_i32 qh, ql;
     sm_i32 bps;
+    sm_i32 dte_rate;              /* the serial rate the application locked, 0 for none */
+    int lapm;                     /* the call's error control, for W1 */
 };
 
 /* V.250 +MS carrier tokens, with the ladder automode 1 walks down */
@@ -137,6 +141,7 @@ static void factory(prof *p)
     memcpy(p->s, FACTORY_S, sizeof FACTORY_S);
     p->echo = 1; p->verbose = 1; p->xlevel = 4; p->dcd_mode = 1; p->dtr_mode = 2;
     p->speaker = 1; p->volume = 2;
+    p->flow = 3; p->wmode = 2;
     p->carrier = sm_protocol_available(SM_V90) ? SM_V90 : SM_V22BIS;   /* the best this build has */
     p->automode = 1; p->min_bps = 300; p->max_bps = top_rate(p->carrier);
     p->es_orig = 3; p->es_ofb = 0; p->es_afb = 2;
@@ -189,12 +194,19 @@ static void on_hook(sm_hayes *h, int code)
     if (code >= 0) result(h, code);
 }
 
+/* W0 and W1 name the serial rate in CONNECT when the application locked one; W1 and
+ * W2 name the line rate otherwise. W1 first reports the carrier and the protocol. */
 static void connect_result(sm_hayes *h)
 {
-    char b[24];
-    if (h->p.xlevel == 0 || h->bps <= 0) { result(h, R_CONNECT); return; }
-    sprintf(b, "CONNECT %ld", (long)h->bps);
-    result_text(h, connect_code(h->bps), b);
+    char b[32];
+    sm_i32 shown = h->p.wmode != 2 && h->dte_rate > 0 ? h->dte_rate : h->bps;
+    if (h->p.wmode == 1 && h->bps > 0 && h->p.verbose && !h->p.quiet) {
+        sprintf(b, "CARRIER %ld", (long)h->bps); info(h, b);
+        info(h, h->lapm ? "PROTOCOL: LAPM" : "PROTOCOL: NONE");
+    }
+    if (h->p.xlevel == 0 || shown <= 0) { result(h, R_CONNECT); return; }
+    sprintf(b, "CONNECT %ld", (long)shown);
+    result_text(h, connect_code(shown), b);
 }
 
 static void modem_event(void *ctx, const sm_modem_event *e)
@@ -206,7 +218,7 @@ static void modem_event(void *ctx, const sm_modem_event *e)
         char b[48];
         const sm_connect_info *in = e->info;
         int lapm = in->error_control && !strcmp(in->error_control, "LAPM");
-        h->bps = in->bps;
+        h->bps = in->bps; h->lapm = lapm;
         if (h->p.report_er) { sprintf(b, "+ER: %s", lapm ? "LAPM" : "NONE"); info(h, b); }
         if (h->p.report_dr) {
             const char *c = lapm && in->compression ? in->compression : "";
@@ -381,8 +393,8 @@ static void profile_text(const prof *p, char *b)
 {
     int k, n, j;
     for (j = 0; j < NCARRIERS; j++) if (CARRIERS[j].p == p->carrier) break;
-    n = sprintf(b, "E%dQ%dV%dX%d&C%d&D%dM%dL%d", p->echo, p->quiet, p->verbose, p->xlevel,
-                p->dcd_mode, p->dtr_mode, p->speaker, p->volume);
+    n = sprintf(b, "E%dQ%dV%dX%d&C%d&D%d&K%dM%dL%dW%d", p->echo, p->quiet, p->verbose, p->xlevel,
+                p->dcd_mode, p->dtr_mode, p->flow, p->speaker, p->volume, p->wmode);
     for (k = 0; k < NSREG; k++)
         if (k != 1 && p->s[k] != FACTORY_S[k]) n += sprintf(b + n, "S%d=%d", k, p->s[k]);
     sprintf(b + n, "+MS=%s,%d,%ld,%ld;+ES=%d,%d,%d;+DS=%d;+DS44=%d;+ER=%d;+DR=%d",
@@ -394,8 +406,8 @@ static void show_one(sm_hayes *h, const char *title, const prof *p)
 {
     char b[SM_HAYES_PROFILE_MAX]; int k, n = 0;
     info(h, title);
-    sprintf(b, "E%d Q%d V%d X%d &C%d &D%d M%d L%d", p->echo, p->quiet, p->verbose, p->xlevel,
-            p->dcd_mode, p->dtr_mode, p->speaker, p->volume);
+    sprintf(b, "E%d Q%d V%d X%d &C%d &D%d &K%d M%d L%d W%d", p->echo, p->quiet, p->verbose, p->xlevel,
+            p->dcd_mode, p->dtr_mode, p->flow, p->speaker, p->volume, p->wmode);
     outs(h, b); crlf(h);
     for (k = 0; k < NSREG; k++) {
         if (k > 12 && p->s[k] == FACTORY_S[k]) continue;   /* the rest only when set */
@@ -437,7 +449,8 @@ static int run_line(sm_hayes *h, char *s)
         case 'X': v = num_arg((const char **)&s, 0); if (v > 4) return 0; h->p.xlevel = v; break;
         case 'M': v = num_arg((const char **)&s, 0); if (v > 3) return 0; h->p.speaker = v; break;
         case 'L': v = num_arg((const char **)&s, 0); if (v > 3) return 0; h->p.volume = v; break;
-        case 'P': case 'T': case 'B': case 'N': case 'W': case 'Y':
+        case 'W': v = num_arg((const char **)&s, 0); if (v > 2) return 0; h->p.wmode = v; break;
+        case 'P': case 'T': case 'B': case 'N': case 'Y':
             if (num_arg((const char **)&s, 0) < 0) return 0;
             break;   /* dial mode and the like: nothing to act on here */
         case 'H':
@@ -504,7 +517,8 @@ static int run_line(sm_hayes *h, char *s)
                 if (h->io.profile_saved) h->io.profile_saved(h->ctx);
                 break;
             case 'D': if (v > 3) return 0; h->p.dtr_mode = v; break;
-            case 'K': case 'S': case 'Q': case 'R': break;   /* no V.24 circuits to steer */
+            case 'K': if (v != 0 && v != 3 && v != 4) return 0; h->p.flow = v; break;
+            case 'S': case 'Q': case 'R': break;   /* nothing to steer */
             default: return 0;
             }
             break;
@@ -761,6 +775,9 @@ void sm_hayes_speaker(const sm_hayes *h, int *mode, int *level)
     if (mode) *mode = h->p.speaker;
     if (level) *level = h->p.volume;
 }
+
+int  sm_hayes_flow(const sm_hayes *h) { return h->p.flow; }
+void sm_hayes_set_dte_rate(sm_hayes *h, sm_i32 bps) { h->dte_rate = bps > 0 ? bps : 0; }
 
 int sm_hayes_profile_get(const sm_hayes *h, int which, char *buf, int len)
 {

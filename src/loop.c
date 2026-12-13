@@ -84,6 +84,14 @@ void sm2_loop_unwatch(sm2_loop *l, sm2_sock s)
     if (w) w->used = 0;
 }
 
+void sm2_loop_unwatch_read(sm2_loop *l, sm2_sock s)
+{
+    watch *w = find(l, s, 0);
+    if (!w) return;
+    w->rfn = NULL;
+    if (!w->wfn) w->used = 0;
+}
+
 void sm2_loop_unwatch_write(sm2_loop *l, sm2_sock s)
 {
     watch *w = find(l, s, 0);

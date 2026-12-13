@@ -27,6 +27,7 @@
 #include "speaker.h"
 #include "bench.h"
 #include "dash.h"
+#include "cli.h"
 #include "secure.h"
 #include "version.h"
 
@@ -51,6 +52,22 @@ static void usage(FILE *f)
         "      --bench [CALLS[,MOD[,SECS]]]\n"
         "                      how many calls one core carries: CALLS calls at once\n"
         "                      (default 8) of modulation MOD (V32B) for SECS s (20)\n"
+        "\n"
+        "Every setting of the configuration file can be given here too, as\n"
+        "--SECTION.KEY=VALUE (--port.vcom.init=ATE0, --sip.account.voip.user=me),\n"
+        "and these have short forms:\n"
+        "      --port NAME[=DTE]          a modem port (DTE: stdio, serial:DEV,\n"
+        "                                 pty:LINK, tcp:[HOST:]PORT)\n"
+        "  -n, --number NUMBER=TARGET     a phonebook entry (NUMBER * takes any)\n"
+        "      --listen [HOST:]PORT=TARGET[,raw][,bypass][,callers=N]\n"
+        "                                 network callers reach TARGET\n"
+        "      --peer [HOST:]PORT[=TARGET]   peer lines from other instances\n"
+        "      --sip [HOST:]PORT[=TARGET]    SIP calls in\n"
+        "      --log LEVEL                error, warn, info, debug or trace\n"
+        "      --record DIR               record every audio call to WAV files\n"
+        "A file and the command line can be used together; a setting they give\n"
+        "different values is an error.\n"
+        "\n"
         "  -V, --version       print the version\n"
         "  -h, --help          this text\n"
         "\n"
@@ -84,9 +101,14 @@ int main(int argc, char **argv)
     int console_used = 0, bench = 0, no_console = 0;
     const char *bench_spec = NULL, *dashboard = NULL;
     sm2_dash *dash = NULL;
+    sm2_cfg *cli = sm2_cfg_new();
+    int r;
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
+        r = sm2_cli_option(cli, argc, argv, &i, err, sizeof err);
+        if (r < 0) { fprintf(stderr, "synthmodem2: %s\n", err); sm2_cfg_free(cli); return 2; }
+        if (r > 0) continue;
         if ((!strcmp(a, "-c") || !strcmp(a, "--config")) && i + 1 < argc) cfgpath = argv[++i];
         else if (!strcmp(a, "-v") || !strcmp(a, "--verbose")) verbose++;
         else if (!strcmp(a, "-vv")) verbose += 2;
@@ -95,6 +117,7 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--check")) check = 1;
         else if (!strcmp(a, "--list-audio")) list_audio = 1;
         else if (!strcmp(a, "--no-console")) no_console = 1;
+        else if (!strncmp(a, "--dashboard=", 12)) dashboard = a + 12;
         else if (!strcmp(a, "--dashboard")) {
             dashboard = "";
             if (i + 1 < argc && argv[i + 1][0] != '-') dashboard = argv[++i];
@@ -106,29 +129,46 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "-V") || !strcmp(a, "--version")) {
             printf("synthmodem2 %s (%s)\n", SM2_VERSION, sm_version());
             printf("dialling out: %s\n", sm2_sec_features());
+            sm2_cfg_free(cli);
             return 0;
-        } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); return 0; }
-        else { fprintf(stderr, "synthmodem2: unknown option %s\n\n", a); usage(stderr); return 2; }
+        } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) { usage(stdout); sm2_cfg_free(cli); return 0; }
+        else { fprintf(stderr, "synthmodem2: unknown option %s\n\n", a); usage(stderr); sm2_cfg_free(cli); return 2; }
     }
 
-    if (list_audio) return sm2_audiodev_list(stdout) < 0 ? 1 : 0;
+    if (dashboard && dashboard[0]) {
+        char spec[300];
+        snprintf(spec, sizeof spec, "dashboard.listen=%s", dashboard);
+        r = sm2_cli_set(cli, spec, err, sizeof err);
+    } else r = 0;
+    if (r) {
+        fprintf(stderr, "synthmodem2: %s\n", err);
+        sm2_cfg_free(cli);
+        return 2;
+    }
+    if (list_audio) { sm2_cfg_free(cli); return sm2_audiodev_list(stdout) < 0 ? 1 : 0; }
     if (bench) {
         sm2_bench_opts bo;
-        if (sm2_bench_parse(bench_spec, &bo, err, sizeof err)) { fprintf(stderr, "synthmodem2: %s\n", err); return 2; }
+        if (sm2_bench_parse(bench_spec, &bo, err, sizeof err)) {
+            fprintf(stderr, "synthmodem2: %s\n", err);
+            sm2_cfg_free(cli);
+            return 2;
+        }
         sm2_plat_init();
         sm2_log_init(verbose ? SM_LOG_INFO + verbose - 1 : SM_LOG_ERROR);
+        sm2_cfg_free(cli);
         rc = sm2_bench_run(&bo, stdout);
         sm2_plat_done();
         return rc;
     }
 
-    if (sm2_plat_init()) { fprintf(stderr, "synthmodem2: network start-up failed\n"); return 1; }
+    if (sm2_plat_init()) { fprintf(stderr, "synthmodem2: network start-up failed\n"); sm2_cfg_free(cli); return 1; }
 
     cfg = sm2_cfg_new();
     if (cfgpath && sm2_cfg_load_file(cfg, cfgpath, err, sizeof err)) {
         fprintf(stderr, "synthmodem2: %s\n", err);
         goto done;
     }
+    if (sm2_cli_merge(cfg, cli, cfgpath, err, sizeof err)) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
 
     level = sm2_log_level_from_name(sm2_cfg_get(cfg, "general", "log", "info"));
     if (level < 0) { fprintf(stderr, "synthmodem2: [general] log: use error, warn, info, debug or trace\n"); goto done; }
@@ -137,10 +177,8 @@ int main(int argc, char **argv)
     if (level > SM_LOG_TRACE) level = SM_LOG_TRACE;
     sm2_log_init(level);
 
-    if (dashboard) {   /* --dashboard: as a [dashboard] section, over what the file says */
-        sm2_cfg_set(cfg, "dashboard", "listen",
-                    dashboard[0] ? dashboard : sm2_cfg_get(cfg, "dashboard", "listen", "127.0.0.1:8080"));
-    }
+    if (dashboard && !sm2_cfg_get(cfg, "dashboard", "listen", NULL))   /* bare --dashboard */
+        sm2_cfg_set(cfg, "dashboard", "listen", "127.0.0.1:8080");
 
     pb = sm2_phonebook_new(cfg, err, sizeof err);
     if (!pb) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
@@ -292,6 +330,7 @@ done:
     sm2_loop_free(g_loop);
     sm2_phonebook_free(pb);
     sm2_cfg_free(cfg);
+    sm2_cfg_free(cli);
     sm2_plat_done();
     return rc;
 }

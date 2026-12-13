@@ -163,6 +163,7 @@ synthmodem2 --fast                 virtual time: calls run as fast as the CPU al
 synthmodem2 --list-audio           list the sound devices the speaker and sound lines can use
 synthmodem2 --no-console           no console modem when the file has no [port]: a background service
 synthmodem2 --dashboard [[HOST:]PORT]   serve the operator dashboard (default 127.0.0.1:8080)
+synthmodem2 --port vcom=pty:/tmp/vmodem0 -n '*=telnet:%s'   settings on the command line (below)
 synthmodem2 --bench [CALLS[,MOD[,SECS]]]   how many calls at once one CPU core carries
 ```
 
@@ -173,23 +174,10 @@ port 2001 gets a calling modem that dials machine B over a peer line; B's
 answering modem passes the data on to whatever listens on B's port 9000.
 Both modems are emulated, with V.90 audio between them.
 
-```ini
-; b.ini, on machine B
-[peer]
-listen = 6400
-target = tcp:127.0.0.1:9000
-```
-```ini
-; a.ini, on machine A
-[listen in]
-address = 2001
-mode = raw
-target = peer:b.example.net:6400
-```
 ```
 B$ nc -l -p 9000 > received.txt &
-B$ synthmodem2 --no-console -c b.ini
-A$ synthmodem2 --no-console -c a.ini
+B$ synthmodem2 --no-console --peer 6400=tcp:127.0.0.1:9000
+A$ synthmodem2 --no-console --listen 2001=peer:b.example.net:6400,raw
 A$ nc -N 127.0.0.1 2001 < file.txt
 ```
 
@@ -641,6 +629,35 @@ init = ATE1V1           ; AT commands sent at start-up
 1 = telnet:bbs.example.com:23
 ```
 
+### Settings on the command line
+
+Every setting can be given on the command line instead of in a file, as
+`--SECTION.KEY=VALUE`, with a dot for each word of the section's name:
+
+```
+synthmodem2 --port.vcom.dte=pty:/tmp/vmodem0 --port.vcom.init=ATE0 \
+            --sip.account.voip.server=sip.example.net --sip.account.voip.user=15551234567
+```
+
+(`--set SECTION.KEY=VALUE` is the same.) The common ones have short forms:
+
+| Option | Same as |
+|---|---|
+| `--port NAME[=DTE]` | `[port NAME]` with `dte = DTE` (default `stdio`) |
+| `-n`, `--number NUMBER=TARGET` | a phonebook line `NUMBER = TARGET` |
+| `--listen [HOST:]PORT=TARGET[,raw][,bypass][,callers=N]` | a `[listen]` section: callers to that address reach `TARGET` |
+| `--peer [HOST:]PORT[=TARGET]` | `[peer]` with `listen` and `target` |
+| `--sip [HOST:]PORT[=TARGET]` | `[sip]` with `listen` and `target` |
+| `--log LEVEL` | `[general] log` |
+| `--record DIR` | `[record] dir` |
+| `--dashboard [[HOST:]PORT]` | `[dashboard] listen` |
+
+A file and the command line work together: the command line adds to what
+the file says. A setting given in both with different values is an
+error, as is one given twice on the command line, so neither ever quietly
+wins. A misspelt section is an error too. Passwords are better kept in the
+file, since other users of the machine can see a command line.
+
 Port settings (`[port NAME]`, the call side):
 
 | Setting | |
@@ -855,6 +872,7 @@ src/                 the server
   tls.c, ssh.c       TLS and SSH under a connection (secure.h), each optional
   dte.h, dte_*.c     DTE sides: the console; serial, pty and TCP
   config.c           the INI file
+  cli.c              settings on the command line, and laying them over the file
   phonebook.c        numbers and targets
   plat.c, log.c      platform layer, logging
 tests/               unit tests and whole-call tests, run by ctest

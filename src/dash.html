@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>synthmodem2</title>
+<style>
+:root { --bg:#f7f7f5; --panel:#fff; --text:#1d1d1b; --muted:#6b6b66; --line:#e3e3de;
+        --ok:#1f7a4a; --warn:#a15c00; --bad:#b3261e; --accent:#2c5ea8; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#161615; --panel:#1f1f1d; --text:#ececea; --muted:#9a9a94; --line:#33332f;
+          --ok:#5cc98d; --warn:#e3a04a; --bad:#ef7a71; --accent:#7aa7ec; }
+}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text);
+       font:14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display:flex; align-items:baseline; gap:16px; padding:16px 24px; border-bottom:1px solid var(--line); }
+header h1 { font-size:18px; margin:0; font-weight:600; }
+header .meta { color:var(--muted); }
+#link { margin-left:auto; }
+main { padding:16px 24px; display:grid; gap:16px; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); }
+section { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+section.wide { grid-column:1 / -1; }
+h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; font-weight:600; }
+h2 .count { color:var(--text); margin-left:6px; }
+table { width:100%; border-collapse:collapse; }
+th, td { text-align:left; padding:6px 8px; border-top:1px solid var(--line); vertical-align:middle; }
+th { color:var(--muted); font-weight:500; border-top:0; font-size:12px; }
+td.num { font-variant-numeric:tabular-nums; }
+.empty { color:var(--muted); padding:6px 0; }
+.dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:var(--muted); }
+.ok .dot, .dot.ok { background:var(--ok); } .warn .dot, .dot.warn { background:var(--warn); } .bad .dot, .dot.bad { background:var(--bad); }
+.bar { height:6px; background:var(--line); border-radius:3px; overflow:hidden; width:120px; display:inline-block; vertical-align:middle; margin-left:8px; }
+.bar > span { display:block; height:100%; background:var(--accent); }
+button { font:inherit; font-size:12px; padding:3px 10px; border-radius:5px; border:1px solid var(--line);
+         background:transparent; color:var(--bad); cursor:pointer; }
+button:hover { border-color:var(--bad); }
+.muted { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>synthmodem2</h1>
+  <span class="meta" id="meta"></span>
+  <span id="link" class="meta"><span class="dot" id="linkdot"></span><span id="linktext">connecting</span></span>
+</header>
+<main>
+  <section class="wide"><h2>Calls<span class="count" id="ncalls"></span></h2><div id="calls"></div></section>
+  <section><h2>Ports and lines</h2><div id="ports"></div></section>
+  <section><h2>Services</h2><div id="pools"></div></section>
+  <section><h2>Listeners</h2><div id="listeners"></div></section>
+  <section><h2>Hunt groups</h2><div id="hunts"></div></section>
+  <section><h2>SIP and peer lines</h2><div id="lines"></div></section>
+</main>
+<script>
+"use strict";
+function el(tag, cls, text) {
+  var e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined && text !== null) e.textContent = String(text);
+  return e;
+}
+function table(id, heads, rows, emptyText) {
+  var box = document.getElementById(id);
+  box.textContent = "";
+  if (!rows.length) { box.appendChild(el("div", "empty", emptyText)); return; }
+  var t = el("table"), tr = el("tr");
+  heads.forEach(function (h) { tr.appendChild(el("th", null, h)); });
+  t.appendChild(tr);
+  rows.forEach(function (r) {
+    var row = el("tr");
+    r.forEach(function (c) {
+      var td = el("td", c && c.cls);
+      if (c && c.node) td.appendChild(c.node); else td.textContent = c && typeof c === "object" ? c.text : c;
+      row.appendChild(td);
+    });
+    t.appendChild(row);
+  });
+  box.appendChild(t);
+}
+function dur(s) {
+  var h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
+  return (h ? h + ":" + (m < 10 ? "0" : "") : "") + m + ":" + (x < 10 ? "0" : "") + x;
+}
+function status(word, kind) {
+  var s = el("span", kind); s.appendChild(el("span", "dot")); s.appendChild(document.createTextNode(word)); return s;
+}
+function rate(mod, bps) {
+  if (mod === "data") return "data" + (bps ? " " + bps : "");
+  if (!bps) return "";
+  return mod + " " + bps;
+}
+function portKind(state) {
+  if (state === "online" || state === "in call") return "ok";
+  if (state === "ringing" || state === "dialling" || state.indexOf("command") >= 0) return "warn";
+  return "";
+}
+function hangup(id) {
+  if (!confirm("Hang up call " + id + "?")) return;
+  fetch("api/hangup?id=" + id, { method: "POST", headers: { "X-Synthmodem": "1" } })
+    .then(function () { poll(); });
+}
+function render(s) {
+  document.getElementById("meta").textContent = "version " + s.version + " \u00b7 up " + dur(s.uptime);
+  document.getElementById("ncalls").textContent = s.calls.length;
+  table("calls", ["#", "Number", "Caller", "Answerer", "State", "Connection", "Time", "Caller ID", ""],
+    s.calls.map(function (c) {
+      var b = el("button", null, "Hang up");
+      b.onclick = function () { hangup(c.id); };
+      var conn = rate(c.answerer_mod, c.answerer_bps) || rate(c.caller_mod, c.caller_bps);
+      var st = c.state === "up" ? (conn ? "connected" : "training") : c.state;
+      return [{ text: c.id, cls: "num" }, c.number, c.caller, c.answerer || "\u2014",
+              { node: status(st, st === "connected" ? "ok" : st === "ending" ? "bad" : "warn") },
+              conn || "\u2014", { text: dur(c.up_seconds || c.seconds), cls: "num" },
+              [c.cid_number, c.cid_name].filter(Boolean).join(" ") || "\u2014", { node: b }];
+    }), "No calls right now.");
+  table("ports", ["Name", "State", "Connected to"],
+    s.ports.map(function (p) {
+      return [p.name, { node: status(p.state, portKind(p.state)) }, { text: p.detail, cls: "muted" }];
+    }), "No ports or sound lines.");
+  table("pools", ["Service", "In use"],
+    s.pools.map(function (p) {
+      var box = el("span"), bar = el("span", "bar"), fill = el("span");
+      fill.style.width = (p.nodes ? Math.round(100 * p.busy / p.nodes) : 0) + "%";
+      bar.appendChild(fill);
+      box.appendChild(document.createTextNode(p.busy + " of " + p.nodes));
+      box.appendChild(bar);
+      return [p.name, { node: box, cls: "num" }];
+    }), "");
+  table("listeners", ["Name", "Port", "Rings", "Mode", "Callers"],
+    s.listeners.map(function (l) {
+      return [l.name, { text: l.port, cls: "num" }, l.target, l.mode + (l.bypass ? ", bypass" : ""),
+              { text: l.active + " of " + l.max, cls: "num" }];
+    }), "No listeners.");
+  table("hunts", ["Name", "Rings, in order"],
+    s.hunts.map(function (h) { return [h.name, h.members.join(", ")]; }), "No hunt groups.");
+  var lines = [];
+  if (s.sip) {
+    lines.push(["SIP", "UDP port " + s.sip.port, ""]);
+    s.sip.accounts.forEach(function (a) {
+      var w = !a.registers ? "calls only" : a.registered ? "registered" : "not registered";
+      lines.push([a.name, a.server, { node: status(w, !a.registers ? "" : a.registered ? "ok" : "bad") }]);
+    });
+  }
+  if (s.peer) lines.push(["peer", "TCP port " + s.peer.port, { node: status("listening", "ok") }]);
+  table("lines", ["Line", "Where", "State"], lines, "No SIP accounts or peer line.");
+}
+function setLink(ok, text) {
+  document.getElementById("linkdot").className = "dot " + (ok ? "ok" : "bad");
+  document.getElementById("linktext").textContent = text;
+}
+var busy = false;
+function poll() {
+  if (busy) return;
+  busy = true;
+  fetch("api/status", { cache: "no-store" })
+    .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+    .then(function (s) { render(s); setLink(true, "live"); })
+    .catch(function () { setLink(false, "server not answering"); })
+    .then(function () { busy = false; });
+}
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>

@@ -72,6 +72,7 @@ Built in steps, one pull request each:
 | 10 | A worse line: loss, noise, the telephone band, echo and impulse hits on every audio call | done |
 | 11 | Dialling out over TLS and SSH: the gateway modem's data to a telnet BBS over TLS, or an SSH login with a terminal | done |
 | 12 | A load benchmark: how many calls at once one CPU core carries, for each modulation | done |
+| 13 | An operator dashboard: a web page with the calls in progress, ports and lines, service pools, listeners, hunt groups and SIP and peer lines, and a button to hang a call up | done |
 
 DOS builds of the server are not planned for now; the library itself still
 builds for DOS (see its README). Fax is out of scope: the library has no fax
@@ -161,6 +162,7 @@ synthmodem2 -v                     more logging (-q for errors only)
 synthmodem2 --fast                 virtual time: calls run as fast as the CPU allows
 synthmodem2 --list-audio           list the sound devices the speaker and sound lines can use
 synthmodem2 --no-console           no console modem when the file has no [port]: a background service
+synthmodem2 --dashboard [[HOST:]PORT]   serve the operator dashboard (default 127.0.0.1:8080)
 synthmodem2 --bench [CALLS[,MOD[,SECS]]]   how many calls at once one CPU core carries
 ```
 
@@ -784,6 +786,42 @@ pool or hunt group with no free answerer gives `BUSY`, and a port that rings
 out gives `NO ANSWER`. An entry numbered `*` takes every phone number that is
 not listed, with `%s` in its target standing for the number dialled.
 
+### Operator dashboard
+
+The server can serve a web page that shows what it is doing, refreshed
+every second: each call in progress (its number, the two ends, caller ID,
+how long it has rung and been up, and the modulation and speed each modem
+reached), every port and sound line with its state and what it is attached
+to, how busy the echo, gateway and dial-up pools are, the listeners and how
+many callers each has, the hunt groups, and the SIP accounts and peer
+line. Each call has a button that hangs it up.
+
+```
+synthmodem2 -c synthmodem2.ini --dashboard
+```
+
+and open <http://127.0.0.1:8080/>. In the configuration file:
+
+```ini
+[dashboard]
+listen = 127.0.0.1:8080   ; [HOST:]PORT; a bare port means this machine only
+;password = something     ; the browser asks for it (any user name)
+```
+
+With no password the page answers this machine only, and only requests
+that name it (`localhost`, `127.0.0.1` or `[::1]`), so a page on another
+site cannot read it through a DNS trick. Listening on any other address
+needs a password; the server refuses to start otherwise. A password is sent
+with HTTP Basic authentication, in the clear, so on a network you do not
+trust put the page behind a TLS proxy or reach it through an SSH tunnel.
+`--dashboard` on the command line sets `listen`, and `--check` shows where
+the page will be.
+
+Programs can read the same data: `GET /api/status` returns it as JSON, and
+`POST /api/hangup?id=N` with the header `X-Synthmodem: 1` hangs call `N`
+up. The header is there so that another site's page cannot send the
+request from your browser.
+
 ## Repository layout
 
 ```
@@ -811,6 +849,8 @@ src/                 the server
   tones.c            dial tone, DTMF, ring-back and busy
   record.c           recording calls to WAV
   bench.c            --bench: calls per CPU core
+  dash.c             the operator dashboard: a small web server, the status as JSON, and hang-ups
+  dash.html          the dashboard's page; tools/dashpage.py turns it into dashpage.h
   conn.c, net.c      TCP connections, with telnet; sockets and name lookup
   tls.c, ssh.c       TLS and SSH under a connection (secure.h), each optional
   dte.h, dte_*.c     DTE sides: the console; serial, pty and TCP
@@ -819,6 +859,7 @@ src/                 the server
   plat.c, log.c      platform layer, logging
 tests/               unit tests and whole-call tests, run by ctest
 cmake/               toolchain files (Windows, 32-bit ARM)
+tools/               dashpage.py, which builds src/dashpage.h from src/dash.html
 contrib/             a systemd unit and an external-modem configuration
 libsynthmodem/       the software modem library, with its own README, tests and DOS builds
 third_party/         miniaudio, for the sound device

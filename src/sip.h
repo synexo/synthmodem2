@@ -65,6 +65,10 @@ sm2_end  *sm2_sip_call(sm2_sip *s, const char *addr, const char *number,
 void      sm2_sip_joined(sm2_end *e);                  /* after the exchange joined it */
 /* For tests and --check: an account's registration is in force. */
 int       sm2_sip_registered(const sm2_sip *s, const char *account);
+/* Account i, for the dashboard: 0, or -1 past the last.  registers: it
+ * registers with its server; registered: it is registered now. */
+int       sm2_sip_account_info(const sm2_sip *s, int i, const char **name, const char **server,
+                               int *registers, int *registered);
 int       sm2_sip_naccounts(const sm2_sip *s);
 
 #endif

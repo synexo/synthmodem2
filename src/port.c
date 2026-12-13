@@ -28,6 +28,7 @@ struct sm2_port {
     int ticker;
     char init[256];
     char profile[512];       /* where AT&W keeps the stored profiles; "" none */
+    char detail[160];        /* for the dashboard: its DTE, and bypass */
     /* settings */
     int bypass;
     long speed;
@@ -183,7 +184,34 @@ static void e_ended(sm2_end *e, sm2_end_why why)
     else sm_hayes_line_dropped(p->h);     /* also: a caller who gave up ringing */
 }
 
-static const sm2_end_ops END_OPS = { e_tx, e_rx, e_data, e_room, NULL, e_ring, e_answered, e_ended };
+static long e_rate(sm2_end *e, const char **mod)
+{
+    sm2_port *p = (sm2_port *)e;
+    sm_modem *m;
+    if (e->call && sm2_call_is_data(e->call)) {
+        *mod = "data";
+        return sm2_call_state_of(e->call) == SM2_CALL_UP ? p->speed : 0;
+    }
+    m = sm_hayes_modem(p->h);
+    if (!m || !sm_modem_connected(m)) return 0;
+    *mod = sm_protocol_name(sm_modem_protocol(m));
+    return (long)sm_modem_bps(m);
+}
+
+static const sm2_end_ops END_OPS = { e_tx, e_rx, e_data, e_room, NULL, e_ring, e_answered, e_ended, e_rate };
+
+/* For the dashboard: what the port is doing. */
+static const char *port_state(void *ctx)
+{
+    sm2_port *p = (sm2_port *)ctx;
+    sm2_call *c = p->end.call;
+    if (c && sm2_call_state_of(c) == SM2_CALL_RINGING)
+        return sm2_call_caller(c) == &p->end ? "dialling" : "ringing";
+    if (c) return sm_hayes_online(p->h) ? "online" : "in call (command mode)";
+    if (p->dialing) return "dialling";
+    if (sm_hayes_offhook(p->h)) return "off hook";
+    return "idle";
+}
 
 static int offer(void *ctx, sm2_call *c, sm2_end **end)
 {
@@ -361,6 +389,9 @@ sm2_port *sm2_port_new(sm2_exchange *x, const char *name, const sm2_cfg *cfg,
         }
         snprintf(p->cid_name, sizeof p->cid_name, "%s", v);
     }
+    if (cfg && section)
+        snprintf(p->detail, sizeof p->detail, "%s%s", sm2_cfg_get(cfg, section, "dte", ""),
+                 p->bypass ? (sm2_cfg_get(cfg, section, "dte", "")[0] ? ", bypass" : "bypass") : "");
     p->end.ops = &END_OPS;
     p->end.name = p->name;
     p->end.bypass = p->bypass;
@@ -368,8 +399,11 @@ sm2_port *sm2_port_new(sm2_exchange *x, const char *name, const sm2_cfg *cfg,
     p->end.term = p->term;
     p->end.cid_number = p->cid_number;
     p->end.cid_name = p->cid_name;
+    memset(&a, 0, sizeof a);
     a.offer = offer;
     a.ctx = p;
+    a.state = port_state;
+    a.detail = p->detail;
     if (sm2_exchange_add_port(x, p->name, &a)) {
         snprintf(err, (size_t)errlen, "there are two ports named %s", p->name);
         goto fail;

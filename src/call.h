@@ -53,6 +53,10 @@ typedef struct {
     void (*answered)(sm2_end *e);
     /* The call is over for this end; it may be freed now. */
     void (*ended)(sm2_end *e, sm2_end_why why);
+    /* Optional, for the dashboard: the rate its modem connected at, with
+     * *mod set to the modulation ("V34", or "data" for a data call); 0
+     * while it has none.  An end with no modem of its own leaves it out. */
+    long (*rate)(sm2_end *e, const char **mod);
 } sm2_end_ops;
 
 struct sm2_end {

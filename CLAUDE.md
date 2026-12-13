@@ -116,6 +116,11 @@ matters as much as the call.
 - **`--bench`** (`bench.c`) measures calls per CPU core on the echo service.
   Run it on a release build before and after any change to a modulation's
   DSP; V.32bis is the dearest by far.
+- **The dashboard** (`dash.c`) is a small HTTP/1.1 server on the loop, one
+  request per connection. Its page is `src/dash.html`, ASCII only: after
+  editing it run `python3 tools/dashpage.py` to rebuild `src/dashpage.h`, and
+  commit both. Ends report their modulation through the optional `rate` op;
+  answerers give the page their state through `sm2_answerer.state`.
 - **Third-party code** is kept unmodified under `third_party/` and compiled
   with warnings off in its own target.
 - **Caller ID** travels with the call: an end sets `cid_number` and

@@ -244,7 +244,19 @@ static void b_ended(sm2_end *e, sm2_end_why why)
     bridge_free(b);
 }
 
-static const sm2_end_ops OPS = { b_tx, b_rx, b_data, b_room, b_poll, NULL, b_answered, b_ended };
+static long b_rate(sm2_end *e, const char **mod)
+{
+    bridge *b = (bridge *)e;
+    if (e->call && sm2_call_is_data(e->call)) {
+        *mod = "data";
+        return 0;
+    }
+    if (!b->far_on || !b->fm.m || !sm_modem_connected(b->fm.m)) return 0;
+    *mod = sm_protocol_name(sm_modem_protocol(b->fm.m));
+    return (long)sm_modem_bps(b->fm.m);
+}
+
+static const sm2_end_ops OPS = { b_tx, b_rx, b_data, b_room, b_poll, NULL, b_answered, b_ended, b_rate };
 
 static bridge *alloc(int kind, const char *tag, int *count)
 {

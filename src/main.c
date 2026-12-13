@@ -26,6 +26,7 @@
 #include "record.h"
 #include "speaker.h"
 #include "bench.h"
+#include "dash.h"
 #include "secure.h"
 #include "version.h"
 
@@ -43,6 +44,8 @@ static void usage(FILE *f)
         "      --fast          virtual time: calls run as fast as the CPU allows\n"
         "      --check         read the configuration, say what would run, and exit\n"
         "      --list-audio    list the sound devices the speaker and sound lines can name\n"
+        "      --dashboard [[HOST:]PORT]\n"
+        "                      serve the operator dashboard (default 127.0.0.1:8080)\n"
         "      --no-console    no modem on the console when the configuration has no\n"
         "                      [port] sections: to run as a background service\n"
         "      --bench [CALLS[,MOD[,SECS]]]\n"
@@ -79,7 +82,8 @@ int main(int argc, char **argv)
     sm2_dte_stdio *console = NULL;
     sm2_dte *dtes[MAX_PORTS] = { 0 };
     int console_used = 0, bench = 0, no_console = 0;
-    const char *bench_spec = NULL;
+    const char *bench_spec = NULL, *dashboard = NULL;
+    sm2_dash *dash = NULL;
 
     for (i = 1; i < argc; i++) {
         const char *a = argv[i];
@@ -91,6 +95,10 @@ int main(int argc, char **argv)
         else if (!strcmp(a, "--check")) check = 1;
         else if (!strcmp(a, "--list-audio")) list_audio = 1;
         else if (!strcmp(a, "--no-console")) no_console = 1;
+        else if (!strcmp(a, "--dashboard")) {
+            dashboard = "";
+            if (i + 1 < argc && argv[i + 1][0] != '-') dashboard = argv[++i];
+        }
         else if (!strcmp(a, "--bench")) {
             bench = 1;
             if (i + 1 < argc && argv[i + 1][0] != '-') bench_spec = argv[++i];
@@ -128,6 +136,11 @@ int main(int argc, char **argv)
     level += verbose;
     if (level > SM_LOG_TRACE) level = SM_LOG_TRACE;
     sm2_log_init(level);
+
+    if (dashboard) {   /* --dashboard: as a [dashboard] section, over what the file says */
+        sm2_cfg_set(cfg, "dashboard", "listen",
+                    dashboard[0] ? dashboard : sm2_cfg_get(cfg, "dashboard", "listen", "127.0.0.1:8080"));
+    }
 
     pb = sm2_phonebook_new(cfg, err, sizeof err);
     if (!pb) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
@@ -238,11 +251,25 @@ int main(int argc, char **argv)
     }
 
     if (check) {
+        char url[300];
+        int pw;
+        for (i = 0; i < sm2_cfg_nsections(cfg); i++)
+            if (sm2_strcaseeq(sm2_cfg_section(cfg, i), "dashboard")) {
+                if (sm2_dash_check(cfg, url, sizeof url, &pw, err, sizeof err)) {
+                    fprintf(stderr, "synthmodem2: %s\n", err);
+                    goto done;
+                }
+                printf("dashboard: %s%s\n", url, pw ? " (password)" : "");
+                break;
+            }
         printf("phonebook: %d entr%s\n", sm2_phonebook_size(pb), sm2_phonebook_size(pb) == 1 ? "y" : "ies");
         printf("configuration OK\n");
         rc = 0;
         goto done;
     }
+
+    dash = sm2_dash_new(x, cfg, err, sizeof err);
+    if (!dash && err[0]) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
 
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
@@ -254,6 +281,7 @@ int main(int argc, char **argv)
     rc = 0;
 
 done:
+    sm2_dash_free(dash);
     sm2_dte_stdio_free(console);
     for (i = 0; i < MAX_PORTS; i++) sm2_dte_free(dtes[i]);
     if (!check) for (i = 0; i < nports; i++) sm2_port_free(ports[i]);

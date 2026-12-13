@@ -160,7 +160,7 @@ static void e_ended(sm2_end *e, sm2_end_why why)
     peer_free(p);
 }
 
-static const sm2_end_ops OPS = { e_tx, e_rx, NULL, NULL, NULL, NULL, e_answered, e_ended };
+static const sm2_end_ops OPS = { e_tx, e_rx, NULL, NULL, NULL, NULL, e_answered, e_ended, NULL };
 
 /* ---- frames ---- */
 

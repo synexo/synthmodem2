@@ -40,6 +40,8 @@ struct sm2_call {
     sm2_tap taps[SM2_CALL_MAX_TAPS];
     int ntaps;
     sm2_tone ringback;       /* what the caller hears while it rings */
+    long long started, answered_at;   /* loop ms: dialled, and picked up (0 not yet) */
+    char caller_name[64], answerer_name[64];   /* kept for the dashboard after an end leaves */
     sm2_call *next;
 };
 
@@ -97,6 +99,7 @@ void sm2_call_answer(sm2_call *c)
 {
     if (c->state != SM2_CALL_RINGING || !c->answerer) return;
     c->state = SM2_CALL_UP;
+    c->answered_at = sm2_loop_now(c->x->loop);
     c->pend_answered = 1;
     LOGI(c->tag, "%s answered", c->answerer->name);
 }
@@ -289,6 +292,7 @@ static hunt_group *find_hunt(sm2_exchange *x, const char *name)
 static void join(sm2_call *c, sm2_end *e)
 {
     c->answerer = e;
+    snprintf(c->answerer_name, sizeof c->answerer_name, "%s", e->name ? e->name : "");
     e->call = c;
     if (e->bypass) c->data = 1;
 }
@@ -359,6 +363,8 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
     snprintf(c->cid_name, sizeof c->cid_name, "%s", caller->cid_name ? caller->cid_name : "");
     c->caller = caller;
     caller->call = c;
+    snprintf(c->caller_name, sizeof c->caller_name, "%s", caller->name ? caller->name : "");
+    c->started = sm2_loop_now(x->loop);
     c->data = caller->bypass;
     c->state = SM2_CALL_RINGING;
     c->next_ring = sm2_loop_now(x->loop);      /* the first ring at once */
@@ -571,6 +577,75 @@ int sm2_exchange_listen_port(const sm2_exchange *x, const char *name)
 }
 
 int sm2_exchange_ncalls(const sm2_exchange *x) { return x->ncalls; }
+
+/* ---- for the dashboard ---- */
+
+sm2_call  *sm2_exchange_calls(const sm2_exchange *x) { return x->calls; }
+sm2_call  *sm2_call_next(const sm2_call *c) { return c->next; }
+long long  sm2_call_started(const sm2_call *c) { return c->started; }
+long long  sm2_call_answered_at(const sm2_call *c) { return c->answered_at; }
+const char *sm2_call_caller_name(const sm2_call *c) { return c->caller_name; }
+const char *sm2_call_answerer_name(const sm2_call *c) { return c->answerer_name; }
+
+int sm2_exchange_hangup(sm2_exchange *x, int id)
+{
+    sm2_call *c;
+    for (c = x->calls; c; c = c->next)
+        if (c->id == id && c->state != SM2_CALL_DONE) {
+            LOGI(c->tag, "hung up from the dashboard");
+            call_done(c, SM2_END_HANGUP, SM2_END_HANGUP);
+            return 0;
+        }
+    return -1;
+}
+
+int sm2_exchange_pools(const sm2_exchange *x, sm2_pool_info *out, int max)
+{
+    int n = 0;
+    if (n < max) { out[n].name = "echo"; out[n].nodes = x->echo_nodes; out[n].busy = x->echo_busy; n++; }
+    if (n < max) { out[n].name = "gateway"; out[n].nodes = x->gw_nodes; out[n].busy = x->gw_busy; n++; }
+    if (n < max) { out[n].name = "ppp"; out[n].nodes = x->ppp_nodes; out[n].busy = x->ppp_busy; n++; }
+    return n;
+}
+
+int sm2_exchange_ports(const sm2_exchange *x, sm2_port_info *out, int max)
+{
+    int i;
+    for (i = 0; i < x->nports && i < max; i++) {
+        const sm2_answerer *a = &x->ports[i].a;
+        out[i].name = x->ports[i].name;
+        out[i].state = a->state ? a->state(a->ctx) : "";
+        out[i].detail = a->detail ? a->detail : "";
+    }
+    return i;
+}
+
+int sm2_exchange_hunts(const sm2_exchange *x, sm2_hunt_info *out, int max)
+{
+    int i, k;
+    for (i = 0; i < x->nhunts && i < max; i++) {
+        out[i].name = x->hunts[i].name;
+        out[i].n = x->hunts[i].n;
+        for (k = 0; k < x->hunts[i].n && k < 16; k++) out[i].members[k] = x->hunts[i].members[k];
+    }
+    return i;
+}
+
+int sm2_exchange_listeners(const sm2_exchange *x, sm2_listener_info *out, int max)
+{
+    int i;
+    for (i = 0; i < x->nlisteners && i < max; i++) {
+        const listener *l = x->listeners[i];
+        out[i].name = l->name;
+        out[i].target = l->target;
+        out[i].port = sm2_sock_local_port(l->sock);
+        out[i].active = l->active;
+        out[i].max = l->max;
+        out[i].raw = l->raw;
+        out[i].bypass = l->bypass;
+    }
+    return i;
+}
 long long sm2_exchange_block(const sm2_exchange *x) { return x->block; }
 int  sm2_exchange_peer_port(const sm2_exchange *x) { return x->peer ? sm2_peer_server_port(x->peer) : -1; }
 struct sm2_sip *sm2_exchange_sip(const sm2_exchange *x) { return x->sip; }

@@ -247,7 +247,7 @@ int main(void)
     resamp_check();
 
     sm2_cfg_load_string(c,
-        "[phonebook]\n5551234 = echo\n7 = sound:card\n"
+        "[phonebook]\n5551234 = echo\n7 = sound:card\n999 = port:nobody\n"
         "[sound card]\nlatency = 60\nhangup = 4\n"
         "[port a]\n", "t", err, sizeof err);
     pb = sm2_phonebook_new(c, err, sizeof err);
@@ -290,7 +290,7 @@ int main(void)
     modem_start(M_QUIET, NULL);
     CHECK(run_cond(&h, no_calls, NULL, 30));
 
-    /* a number nobody has: busy, then dial tone again; then the call again */
+    /* a number that leads nowhere: busy, then dial tone again; then the call again */
     wait_ms(&h, 3000);
     modem_start(M_DIAL, "999");
     wait_ms(&h, 6000);

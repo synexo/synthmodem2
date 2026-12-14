@@ -22,6 +22,17 @@ phone call, joined by an **exchange** (`exchange.c`):
   ticker. **Many calls at once is the architecture**, not a feature: nothing
   may assume one call, one port or one gateway.
 
+**An end user, not a telephone company.** We emulate modems and the
+services behind them. Digits matter only when a modem here dials out (a
+port's ATD, a real modem's tones on a sound line): the phonebook turns them
+into a destination. A call that comes in (SIP, a provider account, a peer
+line, a listener) is a ring on one of our lines and rings that line's
+`target`, the telnet gateway's menu by default (`sm2_inbound_target`). The
+address an incoming SIP call comes to only says which account's line rang;
+the caller's number is caller ID for the DTE to read, never something to act
+on. Tests must place calls the way a real ATA, provider or modem would, not
+by writing digits into a field that only our own calling side fills in.
+
 See README's status table for which steps exist.
 
 **Audio first.** Every call is modem audio: the port's modem always trains

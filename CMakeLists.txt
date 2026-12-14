@@ -203,7 +203,7 @@ if(BUILD_TESTING)
   option(SM2_E2E "run the end-to-end tests (needs Python 3)" ON)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(SM2_E2E AND Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
-    foreach(s pipe terminal sip_direct sip_provider bbs_network ppp dosbox config_clash menu)
+    foreach(s pipe terminal sip_direct sip_provider bbs_network ppp ppp_sip dosbox config_clash menu)
       add_test(NAME e2e_${s} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/e2e.py
                $<TARGET_FILE:synthmodem2> ${s})
       # one at a time: their modems run in real time and need the CPU

@@ -566,11 +566,11 @@ def scenario_terminal():
 
 def scenario_sip_direct():
     """A terminal on machine A dials over SIP, with no provider, straight to
-    machine B, whose telnet gateway answers: both modems emulated, the audio
-    in RTP between two real processes."""
+    machine B, whose SIP line rings a BBS through its gateway modem.  Both
+    modems emulated, the audio in RTP between two real processes."""
     bbs = Bbs()
     dte, sa, sb = free_port(), free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
-    b = Server("--sip", str(sb), "-n", "1=telnet:127.0.0.1:%d" % bbs.port)
+    b = Server("--sip", "%d=telnet:127.0.0.1:%d" % (sb, bbs.port))
     a = Server("--sip", str(sa), "--port", "t=tcp:127.0.0.1:%d" % dte,
                "-n", "*=sip:%%s@127.0.0.1:%d" % sb, ready=[dte])
     try:
@@ -591,15 +591,17 @@ def scenario_sip_direct():
 
 
 def scenario_menu():
-    """The telnet gateway's menu, as a real modem behind an ATA reaches it: a
-    terminal on machine A dials over SIP, machine B's gateway answers with its
-    banner and CONNECT> prompt, the caller types a host:port, talks to the BBS,
-    is back at the prompt when the BBS hangs up, and QUIT hangs up."""
+    """The telnet gateway's menu, as a real modem behind an ATA reaches it.
+    Machine A's phonebook plays the ATA's dial plan, sending whatever is
+    dialled to sip:modem@B with none of the digits.  Machine B (SIP on,
+    nothing else set) answers with its banner and CONNECT> prompt, the caller
+    types a host:port, talks to the BBS, is back at the prompt when the BBS
+    hangs up, and QUIT hangs up."""
     bbs = Bbs()
     dte, sa, sb = free_port(), free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
-    b = Server("--sip", str(sb), "--sip.target=menu")
+    b = Server("--sip", str(sb))
     a = Server("--sip", str(sa), "--port", "t=tcp:127.0.0.1:%d" % dte,
-               "-n", "*=sip:%%s@127.0.0.1:%d" % sb, ready=[dte])
+               "-n", "*=sip:modem@127.0.0.1:%d" % sb, ready=[dte])
     try:
         time.sleep(0.5)
         t = Term(dte)
@@ -777,6 +779,31 @@ def scenario_ppp():
         t.close()
     finally:
         s.stop()
+
+
+def scenario_ppp_sip():
+    """Dial-up networking answered on a SIP line: a computer's modem on
+    machine A reaches machine B as a real modem behind an ATA would (to
+    sip:modem@B, no digits), and B's line, set to ppp, answers with PPP."""
+    dte, sa, sb = free_port(), free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
+    b = Server("--sip", "%d=ppp" % sb)
+    a = Server("--sip", str(sa), "--port", "pc=tcp:127.0.0.1:%d" % dte,
+               "-n", "*=sip:modem@127.0.0.1:%d" % sb, ready=[dte])
+    try:
+        time.sleep(0.5)
+        t = Term(dte)
+        t.at("AT+MS=V32B")
+        t.send("ATDT 555-0100\r")
+        t.expect("CONNECT", 40)
+        ppp = PppClient(t)
+        up, ip, gw = ppp.run()
+        check(up, "LCP came up")
+        check(ip and ip != b"\0\0\0\0", "IPCP gave an address")
+        check(ppp.ping(ip, gw), "a ping to the gateway came back")
+        t.close()
+    finally:
+        a.stop()
+        b.stop()
 
 
 DOSBOX_CONF = """\

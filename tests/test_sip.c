@@ -332,11 +332,15 @@ int main(void)
 
     test_parts();
 
-    /* ---- B: takes SIP calls; rings the number dialled ---- */
+    /* ---- B: takes SIP calls on four lines, each ringing its own target as a
+     * phone line rings what is plugged into it; the number a call is for only
+     * says which line (an account's user), as a provider's numbers do ---- */
     CHECK(sm2_cfg_load_string(cb,
-        "[sip]\nlisten = 127.0.0.1:0\nrtp = 21000-21199\n"
+        "[sip]\nlisten = 127.0.0.1:0\nrtp = 21000-21199\ntarget = echo\n"
+        "[sip account bbs]\nserver = 127.0.0.1\nuser = 2\ntarget = port:bbs\n"
+        "[sip account quiet]\nserver = 127.0.0.1\nuser = 3\ntarget = port:quiet\n"
+        "[sip account nowhere]\nserver = 127.0.0.1\nuser = 7\ntarget = port:nobody\n"
         "[service echo]\nnodes = 1\n"
-        "[phonebook]\n5551234 = echo\n2 = port:bbs\n3 = port:quiet\n"
         "[port bbs]\ninit = S0=1+MS=V22B\n"
         "[port quiet]\ninit = +VCID=1\n", "b", err, sizeof err) == 0);
     pb = sm2_phonebook_new(cb, err, sizeof err);
@@ -405,7 +409,7 @@ int main(void)
     CHECK(run_until(&H[3], "ATH\r", "OK", 5));
 
     /* ---- numbers that go nowhere ---- */
-    CHECK(run_until(&H[0], "ATDT7\r", "NO CARRIER", 15));        /* B says 404 */
+    CHECK(run_until(&H[0], "ATDT7\r", "NO CARRIER", 15));        /* B's line 7 rings no port: 404 */
     CHECK(idle(xa, xb));
 
     /* ---- the accounts: registered at B, and at a registrar that challenges ---- */

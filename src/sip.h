@@ -21,8 +21,8 @@
  *                                          NAT (default: this machine's address
  *                                          toward each caller)
  *                       rtp = 10000-10999  UDP ports for the audio
- *                       target = NUMBER    what calls in ring (default: the
- *                                          number they dialled)
+ *                       target = TARGET    what calls in ring (default: the
+ *                                          gateway's menu)
  *                       calls = 8          calls in at once
  *                       calls_per_source = 4   from one address at once
  *                       jitter = 60        ms of audio held against the

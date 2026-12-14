@@ -794,10 +794,14 @@ static void on_invite(sm2_sip *s, const sip_msg *m, const char *raw, int rawlen,
     snprintf(c->number, sizeof c->number, "%s", ru.user);
     for (i = 0; i < s->nacct; i++)
         if (s->acct[i].user[0] && !strcmp(s->acct[i].user, ru.user)) { c->acct = &s->acct[i]; break; }
-    dial = c->acct && c->acct->target[0] ? c->acct->target : s->target[0] ? s->target : c->number;
+    /* We are an end of the call, not a provider: a line rings what it is set
+     * to ring, as a phone line rings whatever is plugged into it.  The address
+     * a call comes to only says which account's line rang; nothing in the
+     * call chooses where it goes.  Who is calling is caller ID (caller_of). */
+    dial = sm2_inbound_target(c->acct && c->acct->target[0] ? c->acct->target : s->target);
     sip_uri_of(c->to, who, sizeof who);
-    LOGI(c->tag, "a call from %s to %s; ringing %s", who, c->number[0] ? c->number : "(no number)",
-         dial[0] ? dial : "nothing");
+    LOGI(c->tag, "a call from %s on %s; ringing %s", who,
+         c->acct ? c->acct->name : "the SIP line", dial);
     respond(s, m, src, 100, "Trying", NULL, NULL, NULL, 0, c->last, &c->lastlen);
     if (rtp_open(c)) {
         c->gone = 1;
@@ -806,8 +810,8 @@ static void on_invite(sm2_sip *s, const sip_msg *m, const char *raw, int rawlen,
         return;
     }
     c->state = CS_RINGING;
-    if (!dial[0] || !sm2_exchange_dial(s->x, &c->end, dial, err, sizeof err)) {
-        LOGI(c->tag, "%s", dial[0] ? err : "the call names no number");
+    if (!sm2_exchange_dial(s->x, &c->end, dial, err, sizeof err)) {
+        LOGI(c->tag, "%s", err);
         c->gone = 1;
         c->end.call = NULL;
         final_to_invite(c, 404, "Not Found");
@@ -936,7 +940,9 @@ static void on_request(sm2_sip *s, sip_msg *m, const char *raw, int rawlen, cons
         return;
     }
     if (!strcmp(meth, "REGISTER")) {
-        /* an ATA that uses us as its proxy: say yes, so it lets its handset dial */
+        /* Some ATAs send calls only once their registration is taken, so say
+         * yes.  Nothing is kept or routed by it: every call that comes in rings
+         * the line's target, wherever it came from. */
         char extra[700], ex[16];
         const char *ct = sip_get(m, "Contact"), *e = sip_get(m, "Expires");
         long want = e ? atol(e) : (ct && sip_param(ct, "expires", ex, sizeof ex) ? atol(ex) : 3600);
@@ -1498,7 +1504,7 @@ sm2_sip *sm2_sip_new(struct sm2_exchange *x, const sm2_cfg *cfg, char *err, int 
     sm2_loop_watch(s->loop, s->sock, sip_read, s);
     s->ticker = sm2_loop_add_ticker(s->loop, 20, tick, s);
     LOGI("sip", "SIP on %s port %d (UDP), audio on %d-%d; calls in ring %s", s->bind_host[0] ? s->bind_host : "every address",
-         s->port, s->rtp_lo, s->rtp_hi, s->target[0] ? s->target : "the number dialled");
+         s->port, s->rtp_lo, s->rtp_hi, s->target[0] ? s->target : "menu");
     return s;
 fail:
     if (s->sock != SM2_BAD_SOCK) sm2_sock_close(s->sock);

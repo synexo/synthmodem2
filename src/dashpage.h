@@ -114,7 +114,7 @@ static const char SM2_DASH_PAGE[] =
     "function render(s) {\n"
     "  document.getElementById(\"meta\").textContent = \"version \" + s.version + \" \\u00b7 up \" + dur(s.uptime);\n"
     "  document.getElementById(\"ncalls\").textContent = s.calls.length;\n"
-    "  table(\"calls\", [\"#\", \"Number\", \"Caller\", \"Answerer\", \"State\", \"Connection\", \"Time\", \"Caller ID\", \"\"],\n"
+    "  table(\"calls\", [\"#\", \"To\", \"Caller\", \"Answerer\", \"State\", \"Connection\", \"Time\", \"Caller ID\", \"\"],\n"
     "    s.calls.map(function (c) {\n"
     "      var b = el(\"button\", null, \"Hang up\");\n"
     "      b.onclick = function () { hangup(c.id); };\n"

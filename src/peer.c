@@ -202,8 +202,9 @@ static int on_call_frame(peer *p, const unsigned char *d, int n)
             sm2_cid_name_from(p->cid_name, sizeof p->cid_name, rest);
         }
     }
-    dial = p->srv->target[0] ? p->srv->target : num;
-    LOGI(p->tag, "the far side dialled %s; ringing %s", num, dial);
+    dial = sm2_inbound_target(p->srv->target);
+    /* a peer line rings its target, whatever the far modem dialled */
+    LOGI(p->tag, "a call (the far side dialled %s); ringing %s", num, dial);
     if (!sm2_exchange_dial(p->srv->x, &p->end, dial, err, sizeof err)) {
         LOGI(p->tag, "%s", err);
         send_frame(p, F_FAILED, err, (int)strlen(err));
@@ -296,7 +297,7 @@ static void conn_connected(void *ctx)
     const char *cm = p->end.call ? sm2_call_cid_name(p->end.call) : "";
     int n = (int)strlen(p->number);
     p->connected = 1;
-    LOGI(p->tag, "connected; asking it to dial %s", p->number);
+    LOGI(p->tag, "connected; calling its line (we dialled %s)", p->number);
     d[0] = VERSION;
     d[1] = 0;                       /* flags: an audio call */
     memcpy(d + 2, p->number, (size_t)n);
@@ -426,7 +427,7 @@ sm2_peer_server *sm2_peer_listen(struct sm2_exchange *x, const char *address, co
     }
     sm2_loop_watch(s->loop, s->sock, on_accept, s);
     LOGI("peer", "peer lines on %s port %d ring %s", host[0] ? host : "every address",
-         sm2_sock_local_port(s->sock), s->target[0] ? s->target : "the number dialled");
+         sm2_sock_local_port(s->sock), s->target[0] ? s->target : "menu");
     return s;
 }
 

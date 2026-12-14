@@ -50,8 +50,8 @@ CONNECT 56000
 The CONNECT takes as long as a real modem's handshake: about 8 seconds for
 V.90, less with `AT+MS=V32B` and the like. `+++` (with a second's pause
 either side) returns to command mode, and `ATH` hangs up. The modem's AT
-commands are listed in
-[libsynthmodem's README](libsynthmodem/README.md#at-commands).
+commands are in the [AT command reference](libsynthmodem/docs/atcmds.md),
+and what synthmodem2 adds to them in [the modem ports](#the-modem-ports).
 
 Everything can be set up on the command line, in a configuration file, or
 both. The recipes below use whichever is shorter; any setting can move from
@@ -494,6 +494,44 @@ synthmodem2 --bench [CALLS[,MOD[,SECS]]]   how many calls at once one CPU core c
 
 ## More about each part
 
+### The modem ports
+
+Each modem port is a full Hayes modem from libsynthmodem. Its commands,
+S registers and result codes are in the
+[AT command reference](libsynthmodem/docs/atcmds.md), and the modulations,
+V.8, V.42 and compression under them in the
+[protocol reference](libsynthmodem/docs/protos.md). What synthmodem2 adds:
+
+- **What `ATD` reaches.** The dial string is looked up in the phonebook,
+  with punctuation ignored (`ATDT 555-1234`). A phone number that is not
+  listed goes to the `*` entry if there is one. Anything else is read as a
+  [target](#configuration) itself: `ATDT bbs.example.com:2323` (a
+  `host:port`, or a name with a dot, is telnet), `ATDT echo`,
+  `ATDT ssh:shell.example.com`, `ATDT menu`. A string that is none of these
+  gives `NO DIALTONE` (`NO CARRIER` under `X0`, `X1` or `X3`).
+- **Dialling sounds.** A phone number is dialled as a phone line hears it:
+  dial tone, then DTMF digits S11 ms long, with an S8-second pause for each
+  comma. A host name is dialled at once. `[line] tones = no` turns the
+  sounds off.
+- **Results.** A busy number, a full pool or a refused host gives `BUSY`.
+  A number nobody answers (after the answering port's `rings`) and a call
+  that fails give `NO CARRIER`.
+- **CONNECT** gives the line rate (`ATW2`, the default). A serial port's
+  `baud` is a locked serial rate, which `ATW0` and `ATW1` report instead. A
+  bypass port's data calls report its `speed`.
+- **The speaker** follows `ATM` and `ATL` when a `[speaker]` is set up:
+  `ATM0` silent, `ATM1` until carrier, `ATM2` always, `ATM3` after dialling
+  until carrier.
+- **Stored profiles.** With `profile = FILE`, `AT&W` and `AT&Y` are written
+  to that file and loaded at the next start, as a real modem keeps them.
+  `init` runs its commands at every start, after the profile.
+- **Answering.** An incoming call rings the port (`RING`); `ATA` answers,
+  and `ATS0=n` answers after n rings. `AT+VCID=1` shows the caller's number
+  between the first two rings.
+- **A serial cable.** With `lines = yes`, DCD follows `AT&C` and DTR is read
+  and acted on per `AT&D`, over a null-modem cable. `AT&K` sets the port's
+  flow control (RTS/CTS by default, `AT&K0` none, `AT&K4` XON/XOFF).
+
 ### Callers from the network
 
 A listener takes network callers (telnet, or another modem server's ATD).
@@ -549,8 +587,8 @@ listen = 6400           ; [HOST:]PORT
 5551234 = peer:b.example.net    ; port 6400 unless given
 ```
 
-A busy, unanswered or unknown number on B comes back to A's modem as
-`BUSY`, `NO ANSWER` or `NO CARRIER`. Each side's speaker and recorder work
+A busy number on B comes back to A's modem as `BUSY`, and an unanswered or
+unknown one as `NO CARRIER`. Each side's speaker and recorder work
 as for any call. Peer lines carry audio calls only: a bypass port gets `NO
 CARRIER` there.
 
@@ -599,9 +637,9 @@ Calls in ring `target` (the telnet gateway, a BBS's hunt group, the echo),
 so a real modem dialling your number gets a BBS. Registrations renew before
 they lapse, back off when refused, and keep a NAT's mapping open; replies go
 back to wherever a request came from, and the audio goes back to wherever it
-comes from, so ATAs and providers behind NAT work without settings. A busy,
-unanswered or unknown number gives `BUSY`, `NO ANSWER` or `NO CARRIER` on
-the modem, as for any call.
+comes from, so ATAs and providers behind NAT work without settings. A busy
+number gives `BUSY` on the modem, and an unanswered or unknown one `NO
+CARRIER`, as for any call.
 
 The two machines' sample clocks differ by up to a few hundred parts per
 million, which no fixed buffer survives for long: the playout buffer
@@ -1003,7 +1041,8 @@ Numbers in the phonebook may be written with punctuation (`555-1234`,
 `(555) 123-4567`); it is ignored when matching. A telnet host that refuses the
 connection gives `BUSY`, and one that cannot be found gives `NO CARRIER`; a
 pool or hunt group with no free answerer gives `BUSY`, and a port that rings
-out gives `NO ANSWER`. An entry numbered `*` takes every phone number that is
+out gives `NO CARRIER`, as a real modem's unanswered call does (a network
+caller is told `NO ANSWER`). An entry numbered `*` takes every phone number that is
 not listed, with `%s` in its target standing for the number dialled.
 
 ### Settings on the command line

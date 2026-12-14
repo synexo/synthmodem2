@@ -374,6 +374,10 @@ The pointers in an event are valid only during the callback.
 
 ## AT commands
 
+A summary; the [AT command reference](docs/atcmds.md) has every command,
+S register and result code in detail, and the [protocol reference](docs/protos.md)
+the modulations, V.8, V.42, V.42bis and V.44 underneath.
+
 | Command | |
 |---|---|
 | `ATD<string>` | dial (`T`/`P` prefix ignored, `;` tolerated). The string goes to your `dial()` as is, so it can be a host name |
@@ -560,6 +564,7 @@ has been (see its PROTOCOLS.md).
 |---|---|
 | `include/synthmdm.h` | the public API, the only header an application needs |
 | `src/` | the library (docs/PORTING-NOTES.md maps each file to its JavaScript original) |
+| `docs/` | [atcmds.md](docs/atcmds.md) (AT commands), [protos.md](docs/protos.md) (protocols), PORTING-NOTES.md (the port from JavaScript) |
 | `examples/` | `loopback.c`, `hayes2.c`: small complete programs |
 | `tools/smcons.c` | the console (two AT modems, or one on a TCP line) |
 | `tools/smpeer.c`, `test/ecpeer.c` | one modem / one V.42 stack driven over stdin/stdout, for the JS interop harness |

@@ -24,7 +24,15 @@
  * works as it does in tcpser (a bare host:port, or a name with a dot, is
  * telnet).  An entry numbered * takes every phone number not listed, with %s
  * in its target standing for the number: * = sip:%s@myprovider sends them
- * all out through a SIP account.
+ * all out through a SIP account.  With no * entry, a phone number nobody
+ * listed reaches the gateway's menu, as every call did in the original
+ * synthmodem.
+ *
+ * The phonebook is for calls out: what a modem here dials.  A call that
+ * comes in from the network (SIP, a peer line) rings its line's target, as a
+ * phone line rings whatever is plugged into it, and the menu when none is
+ * set.  The digits a call in carries never choose where it goes: the
+ * answering modem cannot know what the caller dialled.
  */
 #ifndef SM2_PHONEBOOK_H
 #define SM2_PHONEBOOK_H
@@ -72,5 +80,7 @@ int            sm2_phonebook_size(const sm2_phonebook *pb);
 /* Resolve a dial string; 0 on success, -1 (err says why) if it goes nowhere. */
 int            sm2_phonebook_lookup(const sm2_phonebook *pb, const char *dial,
                                     sm2_target *t, char *err, int errlen);
+/* What a call coming in on a line rings: its target, or the menu. */
+const char    *sm2_inbound_target(const char *target);
 
 #endif

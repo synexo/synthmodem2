@@ -72,10 +72,16 @@ int main(void)
         CHECK(sm2_phonebook_lookup(pb, "*70", &t, err, sizeof err) == 0 && t.kind == SM2_T_TCP);
         CHECK(sm2_phonebook_lookup(pb, "bbs.example.org:23", &t, err, sizeof err) == 0 && t.kind == SM2_T_TELNET);
         CHECK(sm2_phonebook_lookup(pb, "1.2.3.4", &t, err, sizeof err) == 0 && !strcmp(t.host, "1.2.3.4"));
-        CHECK(sm2_phonebook_lookup(pb, "999", &t, err, sizeof err) == -1 && strstr(err, "not in the phonebook"));
+        /* a phone number nobody listed reaches the gateway's menu; a word does not */
+        CHECK(sm2_phonebook_lookup(pb, "999", &t, err, sizeof err) == 0 && t.kind == SM2_T_MENU);
+        CHECK(sm2_phonebook_lookup(pb, "nowhere", &t, err, sizeof err) == -1 && strstr(err, "not in the phonebook"));
         CHECK(sm2_phonebook_lookup(pb, "", &t, err, sizeof err) == -1);
         sm2_phonebook_free(pb);
     }
+    /* what a call coming in rings */
+    CHECK(!strcmp(sm2_inbound_target(""), "menu"));
+    CHECK(!strcmp(sm2_inbound_target(NULL), "menu"));
+    CHECK(!strcmp(sm2_inbound_target("hunt:bbs"), "hunt:bbs"));
     sm2_cfg_free(c);
 
     c = sm2_cfg_new();

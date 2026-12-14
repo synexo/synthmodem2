@@ -202,7 +202,7 @@ static int on_call_frame(peer *p, const unsigned char *d, int n)
             sm2_cid_name_from(p->cid_name, sizeof p->cid_name, rest);
         }
     }
-    dial = p->srv->target[0] ? p->srv->target : num;
+    dial = sm2_inbound_target(p->srv->target);
     LOGI(p->tag, "the far side dialled %s; ringing %s", num, dial);
     if (!sm2_exchange_dial(p->srv->x, &p->end, dial, err, sizeof err)) {
         LOGI(p->tag, "%s", err);
@@ -426,7 +426,7 @@ sm2_peer_server *sm2_peer_listen(struct sm2_exchange *x, const char *address, co
     }
     sm2_loop_watch(s->loop, s->sock, on_accept, s);
     LOGI("peer", "peer lines on %s port %d ring %s", host[0] ? host : "every address",
-         sm2_sock_local_port(s->sock), s->target[0] ? s->target : "the number dialled");
+         sm2_sock_local_port(s->sock), s->target[0] ? s->target : "menu");
     return s;
 }
 

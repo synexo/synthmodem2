@@ -8,16 +8,17 @@
  * phone line would.
  *
  * Call side: a number that the phonebook maps to peer:host[:port] makes an
- * answerer here that connects to the far instance and asks it to dial the
- * same number.  Answer side: the far instance's [peer] listener takes the
- * connection as a caller and dials, on its own exchange, either its target
- * or the number it was sent, so two phonebooks work like a trunk:
+ * answerer here that connects to the far instance and places a call on its
+ * line, sending the number for its log.  Answer side: the far instance's
+ * [peer] listener takes the connection as a caller and rings, on its own
+ * exchange, its target, as a phone line rings whatever is plugged into it:
+ * the gateway's menu when none is set.
  *
- *   machine A:  5551234 = peer:b.example.net     machine B:  5551234 = port:bbs
+ *   machine A:  5551234 = peer:b.example.net     machine B:  [peer] target = port:bbs
  *
  * Configuration it reads (machine B):
  *   [peer]  listen = [HOST:]PORT   take peer calls here (6400 is the usual port)
- *           target = NUMBER        what they ring; empty: the number they dialled
+ *           target = TARGET        what they ring; empty: the gateway's menu
  *           calls = 4              peer calls at once
  *
  * The wire, version 1: frames of a type byte, a 16-bit big-endian length

@@ -36,7 +36,7 @@
  *                       callers = 4      callers at once
  *                       bypass = no      yes: data calls, no modem audio
  *   [peer]              listen = [HOST:]PORT   other instances call in here
- *                       target = NUMBER  what they ring (default: what they dialled)
+ *                       target = TARGET  what they ring (default: the gateway's menu)
  *                       calls = 4        peer calls at once (see peer.h)
  *   [sip], [sip account NAME]   SIP lines (see sip.h)
  *   [line]              tones = yes      call-progress sounds: dial tone,

@@ -53,7 +53,7 @@ int main(void)
     /* A SIP host that does not exist, and a number that is nowhere. */
     CHECK(run_until(&h, "ATDT2\r", "NO", 5));
     CHECK(!sm2_port_offhook(h.port));
-    CHECK(run_until(&h, "ATDT999\r", "NO", 5));
+    CHECK(run_until(&h, "ATDTnowhere\r", "NO", 5));
     CHECK(!sm2_port_offhook(h.port));
 
     /* The default rate list: V.90 against the local answering modem. */

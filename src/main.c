@@ -206,7 +206,7 @@ int main(int argc, char **argv)
             else if (!strncmp(sec, "hunt ", 5)) printf("hunt group %s: %s\n", sec + 5, sm2_cfg_get(cfg, sec, "ports", ""));
             else if (!strcmp(sec, "sip"))
                 printf("SIP on %s (UDP) rings %s\n", sm2_cfg_get(cfg, sec, "listen", "5060"),
-                       sm2_cfg_get(cfg, sec, "target", "")[0] ? sm2_cfg_get(cfg, sec, "target", "") : "the number dialled");
+                       sm2_cfg_get(cfg, sec, "target", "")[0] ? sm2_cfg_get(cfg, sec, "target", "") : "menu");
             else if (!strncmp(sec, "sip account ", 12))
                 printf("SIP account %s: %s at %s%s\n", sec + 12, sm2_cfg_get(cfg, sec, "user", "(no user)"),
                        sm2_cfg_get(cfg, sec, "server", "?"),
@@ -216,7 +216,7 @@ int main(int argc, char **argv)
                sm2_strcaseeq(sm2_cfg_get(cfg, "speaker", "calls", "ports"), "all") ? "every call" : "each port by ATM");
         if (sm2_cfg_get(cfg, "peer", "listen", "")[0])
             printf("peer lines on %s ring %s\n", sm2_cfg_get(cfg, "peer", "listen", ""),
-                   sm2_cfg_get(cfg, "peer", "target", "")[0] ? sm2_cfg_get(cfg, "peer", "target", "") : "the number dialled");
+                   sm2_cfg_get(cfg, "peer", "target", "")[0] ? sm2_cfg_get(cfg, "peer", "target", "") : "menu");
         if (sm2_cfg_get(cfg, "record", "dir", "")[0]) printf("recording calls to %s\n", sm2_cfg_get(cfg, "record", "dir", ""));
         {
             sm2_sec_cfg sc;

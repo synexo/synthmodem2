@@ -76,6 +76,9 @@ ATDT bbs.example.com
 CONNECT 14400
 ```
 
+Dialling a number the phonebook doesn't list, such as `ATDT1`, reaches the
+telnet gateway's `CONNECT>` prompt, where you type a host to reach.
+
 The modem echoes what you type, as a real one does (`ATE0` turns that off),
 so the terminal itself does not. `+++` and `ATH` hang up, and Ctrl-C quits.
 To keep the console modem alongside a configuration file that has its own
@@ -263,28 +266,12 @@ section has every setting.
 ### A telnet gateway for real modems
 
 A real modem plugs into an ATA's phone socket. The ATA sends its calls to
-synthmodem2, whose gateway modems answer and carry each call's data on to a
-telnet BBS chosen by the number dialled. Up to eight callers at once by
-default.
-
-```ini
-[sip]
-listen = 5060
-
-[phonebook]
-1 = telnet:bbs.example.net:23
-2 = telnet:another.example.org:6400
-3 = ssh:shell.example.com
-```
-```
-synthmodem2 --no-console -c gateway.ini
-```
-
-To let the caller choose where to go, as the original synthmodem gateway
-did, send calls to the menu instead of a fixed host:
+synthmodem2, whose gateway modem answers every call, whatever number was
+dialled, and asks the caller where to go, as the original synthmodem did.
+Up to eight callers at once by default.
 
 ```
-synthmodem2 --no-console --sip 5060=menu
+synthmodem2 --no-console --sip 5060
 ```
 
 The gateway modem answers with a banner and a prompt, and the caller types
@@ -309,20 +296,23 @@ Connected.  Ctrl+] on its own returns to the gateway.
 A host alone means port 23, and `ssh:`, `telnets:`, `tls:` and `tcp:` work as
 in the phonebook. When the BBS hangs up, the caller is back at the prompt
 with the modem still connected; Ctrl+] on its own, with a second's pause
-either side, leaves a BBS early. `QUIT` hangs up. A phonebook number can
-lead to the menu too (`-n 0=menu`), so one ATA line can have both fixed
-BBSes and the prompt. The `[menu]` settings change the banner and the
-prompt and can keep callers to a list of hosts; by default they can reach
-anything the machine can, except link-local addresses, so set `block` (for
-example `10.0.0.0/8 192.168.0.0/16 127.0.0.0/8`) to keep them off the
-local network.
+either side, leaves a BBS early. `QUIT` hangs up. The `[menu]` settings
+change the banner and the prompt and can keep callers to a list of hosts;
+by default they can reach anything the machine can, except link-local
+addresses, so set `block` (for example `10.0.0.0/8 192.168.0.0/16
+127.0.0.0/8`) to keep them off the local network.
+
+The SIP line is a phone line: it rings the gateway whatever number the
+caller dialled, because the answering modem cannot know that. To send
+every call somewhere else instead, give the line a target
+(`--sip 5060=telnet:bbs.example.net`, or a BBS's hunt group).
 
 Set the ATA to send calls straight to this machine's address with no
 registration (often called the outbound proxy, and "make calls without
 registration"). Give it G.711 mu-law as its only codec, and turn silence
-suppression and echo cancellation off. On a Commodore 64, `ATDT1` then
-reaches the first BBS. More callers at once: raise `[service gateway] nodes`
-and `[sip] calls`. With a provider account (`register = yes`) the gateway
+suppression and echo cancellation off. On a Commodore 64, any `ATDT` then
+reaches the prompt. More callers at once: raise `[service gateway] nodes` and `[sip]
+calls`. With a provider account (`register = yes`) the gateway
 gets a real phone number that any modem can call.
 
 ### A dial-up BBS with several lines
@@ -504,7 +494,8 @@ V.8, V.42 and compression under them in the
 
 - **What `ATD` reaches.** The dial string is looked up in the phonebook,
   with punctuation ignored (`ATDT 555-1234`). A phone number that is not
-  listed goes to the `*` entry if there is one. Anything else is read as a
+  listed goes to the `*` entry if there is one, and otherwise to the telnet
+  gateway's `CONNECT>` prompt. Anything else is read as a
   [target](#configuration) itself: `ATDT bbs.example.com:2323` (a
   `host:port`, or a name with a dot, is telnet), `ATDT echo`,
   `ATDT ssh:shell.example.com`, `ATDT menu`. A string that is none of these
@@ -570,32 +561,31 @@ Two synthmodem2 servers, on one machine or on two across a network, can
 call each other with modem audio between them and no SIP. Each side runs
 one modem; the line carries the audio as a phone line would, 20 ms at a
 time, so V.34 and V.90 train across it as they do across a real one. Machine
-B takes peer calls; machine A's phonebook sends numbers to it, and B dials
-the same number in its own phonebook, so two phonebooks work like a trunk:
+B takes peer calls. A peer line is a phone line: every call on it rings
+its `target`, whatever number A's modem dialled, and the gateway's menu
+when none is set:
 
 ```ini
 ; machine B: the BBS
 [peer]
 listen = 6400           ; [HOST:]PORT
-;target = port:bbs      ; ring this whatever was dialled (default: the number dialled)
+target = port:bbs       ; what calls ring (default: the gateway's menu)
 ;calls = 4              ; peer calls at once
-[phonebook]
-5551234 = port:bbs
 
 ; machine A: the caller
 [phonebook]
 5551234 = peer:b.example.net    ; port 6400 unless given
 ```
 
-A busy number on B comes back to A's modem as `BUSY`, and an unanswered or
-unknown one as `NO CARRIER`. Each side's speaker and recorder work
+A busy line on B comes back to A's modem as `BUSY`, and an unanswered
+one, or a target that leads nowhere, as `NO CARRIER`. Each side's speaker and recorder work
 as for any call. Peer lines carry audio calls only: a bypass port gets `NO
 CARRIER` there.
 
 Peer lines have no password: anyone who can reach B's port can place calls
-through B, its telnet gateway included. Listen on a private address
-(`listen = 192.168.1.10:6400`), or over a VPN or an SSH tunnel, and set
-`target` to keep callers to one number. Each call takes about 130 kbit/s
+through B's line, the telnet gateway's prompt by default. Listen on a
+private address (`listen = 192.168.1.10:6400`), or over a VPN or an SSH
+tunnel, and set `target` to keep callers to one place. Each call takes about 130 kbit/s
 each way.
 
 ### SIP: real phone numbers and ATAs
@@ -614,7 +604,7 @@ with nothing in the way: V.34 and V.90 need every sample.
 listen = 5060           ; [HOST:]PORT, UDP
 ;public = 203.0.113.7   ; the address to give callers, behind a NAT you set up for it
 ;rtp = 10000-10999      ; UDP ports for the audio
-target = hunt:bbs       ; what calls in ring (default: the number they dialled)
+target = hunt:bbs       ; what calls in ring (default: the gateway's menu)
 ;calls = 8              ; SIP calls at once
 ;calls_per_source = 4   ; from one address at once
 ;jitter = 60            ; ms of audio held against the network's jitter
@@ -633,8 +623,14 @@ register = yes          ; so calls to the number reach us
 * = sip:%s@voip                 ; any number not listed, through the account
 ```
 
-Calls in ring `target` (the telnet gateway, a BBS's hunt group, the echo),
-so a real modem dialling your number gets a BBS. Registrations renew before
+synthmodem2 is an end of each call, not a provider: every SIP line rings
+what it is set to ring, as a phone line rings whatever is plugged into it.
+Each account is a line of its own, its phone number, and its calls ring its
+`target`; calls from an ATA or anything else with no account ring the
+`[sip]` target; and with no target set, a line rings the telnet gateway's
+prompt. The number a call is addressed to only says which account's line
+rang, never where the call goes, so a BBS's number can ring its nodes while
+calls from an ATA get the gateway. Registrations renew before
 they lapse, back off when refused, and keep a NAT's mapping open; replies go
 back to wherever a request came from, and the audio goes back to wherever it
 comes from, so ATAs and providers behind NAT work without settings. A busy
@@ -1006,8 +1002,8 @@ The answer side and the network:
 | `[menu]` | `banner` (`\n` for a line break, `{bps}` and `{protocol}` for the connection), `prompt` (default `CONNECT>`), `port` (for a host typed alone, default 23), `allow` and `block` (names, `*.domain`, or `a.b.c.d/bits`; block defaults to `169.254.0.0/16`), `idle` (seconds at the prompt before hanging up, default 300, 0 for never), `escape` (`no` to turn Ctrl+] off); see [the telnet gateway](#a-telnet-gateway-for-real-modems) |
 | `[hunt NAME]` | `ports`: the ports `hunt:NAME` rings, first free one first |
 | `[listen NAME]` | `address` (`[HOST:]PORT`), `target` (what callers dial), `mode` (`telnet` or `raw`), `callers` (at once, default 4), `bypass` |
-| `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
-| `[sip]` | `listen`, `public`, `rtp`, `target`, `calls`, `calls_per_source`, `jitter`; see [SIP](#sip-real-phone-numbers-and-atas) |
+| `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the gateway's menu), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
+| `[sip]` | `listen`, `public`, `rtp`, `target` (what calls in ring; default the gateway's menu), `calls`, `calls_per_source`, `jitter`; see [SIP](#sip-real-phone-numbers-and-atas) |
 | `[sip account NAME]` | `server`, `user`, `password`, `domain`, `proxy`, `register`, `expires` (default 600 s), `target` |
 | `[tls]` | `verify` (default `yes`), `ca_file`; see [TLS and SSH](#dialling-out-over-tls-and-ssh) |
 | `[ssh]` | `known_hosts` (default `ssh_known_hosts`), `new_hosts` (`accept` or `refuse`), `user`, `term` |
@@ -1030,7 +1026,7 @@ Phonebook targets:
 | `menu` | a gateway modem that asks the caller which host to reach |
 | `port:name` | another modem port on this server |
 | `hunt:name` | the first free port of a hunt group |
-| `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
+| `peer:host[:port]` | another synthmodem2's peer line, which rings its target there (port 6400 by default) |
 | `sip:NUMBER@ACCOUNT` | a SIP call through an account |
 | `sip:user@host[:port]` | a SIP call straight to a host, such as an ATA (port 5060 by default) |
 | `sound:name` | the real modem on a sound line |
@@ -1043,7 +1039,9 @@ connection gives `BUSY`, and one that cannot be found gives `NO CARRIER`; a
 pool or hunt group with no free answerer gives `BUSY`, and a port that rings
 out gives `NO CARRIER`, as a real modem's unanswered call does (a network
 caller is told `NO ANSWER`). An entry numbered `*` takes every phone number that is
-not listed, with `%s` in its target standing for the number dialled.
+not listed, with `%s` in its target standing for the number dialled. With no
+`*` entry, a phone number that is not listed reaches the gateway's menu, so
+`ATDT` and any number gets the prompt.
 
 ### Settings on the command line
 

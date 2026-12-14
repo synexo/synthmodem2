@@ -244,6 +244,17 @@ int sm2_phonebook_lookup(const sm2_phonebook *pb, const char *dial, sm2_target *
                 return 0;
             }
     if (sm2_target_parse(num, t, err, errlen) == 0) return 0;
+    /* a phone number nobody listed, with no * entry: the gateway's menu */
+    if (num[strspn(num, "0123456789*#")] == 0) {
+        memset(t, 0, sizeof *t);
+        t->kind = SM2_T_MENU;
+        return 0;
+    }
     snprintf(err, (size_t)errlen, "%s is not in the phonebook", num);
     return -1;
+}
+
+const char *sm2_inbound_target(const char *target)
+{
+    return target && target[0] ? target : "menu";
 }

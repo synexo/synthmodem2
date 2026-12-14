@@ -794,7 +794,8 @@ static void on_invite(sm2_sip *s, const sip_msg *m, const char *raw, int rawlen,
     snprintf(c->number, sizeof c->number, "%s", ru.user);
     for (i = 0; i < s->nacct; i++)
         if (s->acct[i].user[0] && !strcmp(s->acct[i].user, ru.user)) { c->acct = &s->acct[i]; break; }
-    dial = c->acct && c->acct->target[0] ? c->acct->target : s->target[0] ? s->target : c->number;
+    /* a line rings what it is set to ring; the number only says which line */
+    dial = sm2_inbound_target(c->acct && c->acct->target[0] ? c->acct->target : s->target);
     sip_uri_of(c->to, who, sizeof who);
     LOGI(c->tag, "a call from %s to %s; ringing %s", who, c->number[0] ? c->number : "(no number)",
          dial[0] ? dial : "nothing");
@@ -1498,7 +1499,7 @@ sm2_sip *sm2_sip_new(struct sm2_exchange *x, const sm2_cfg *cfg, char *err, int 
     sm2_loop_watch(s->loop, s->sock, sip_read, s);
     s->ticker = sm2_loop_add_ticker(s->loop, 20, tick, s);
     LOGI("sip", "SIP on %s port %d (UDP), audio on %d-%d; calls in ring %s", s->bind_host[0] ? s->bind_host : "every address",
-         s->port, s->rtp_lo, s->rtp_hi, s->target[0] ? s->target : "the number dialled");
+         s->port, s->rtp_lo, s->rtp_hi, s->target[0] ? s->target : "menu");
     return s;
 fail:
     if (s->sock != SM2_BAD_SOCK) sm2_sock_close(s->sock);

@@ -25,6 +25,8 @@ typedef int sm2_sock;
 
 int       sm2_plat_init(void);       /* 0 on success */
 void      sm2_plat_done(void);
+/* Someone is typing at a terminal: stdin and stderr both are one. */
+int       sm2_console_is_terminal(void);
 long long sm2_now_ms(void);          /* monotonic milliseconds */
 void      sm2_sleep_ms(int ms);
 

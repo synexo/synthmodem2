@@ -76,6 +76,7 @@ struct sm2_exchange {
     sm2_ppp_cfg ppp;
     sm2_impair_cfg line;     /* [line]: a worse line for every audio call */
     sm2_sec_cfg sec;         /* [tls] and [ssh] for the gateway */
+    sm2_menu_cfg menu;       /* [menu]: the gateway's menu */
     int impair;
     sm2_peer_server *peer;   /* [peer]: calls from other instances */
     sm2_sip *sip;            /* SIP lines: made at the start when configured, else at the first SIP call */
@@ -413,6 +414,11 @@ sm2_call *sm2_exchange_dial(sm2_exchange *x, sm2_end *caller, const char *number
         sm2_bridge_joined(e);
         break;
     }
+    case SM2_T_MENU:
+        if (x->gw_busy >= x->gw_nodes) { sm2_call_refuse(c, SM2_END_BUSY); break; }
+        join(c, sm2_bridge_menu(x->loop, &x->menu, &x->sec, caller->term, &x->gw_busy));
+        sm2_bridge_joined(c->answerer);
+        break;
     case SM2_T_PPP:
     case SM2_T_SLIP:
         if (x->ppp_busy >= x->ppp_nodes) { sm2_call_refuse(c, SM2_END_BUSY); break; }
@@ -744,6 +750,7 @@ sm2_exchange *sm2_exchange_new(sm2_loop *loop, const sm2_phonebook *pb, const sm
     if (sm2_ppp_read_cfg(cfg, &x->ppp, &x->ppp_nodes, err, errlen)) goto fail;
     if (sm2_impair_read_cfg(cfg, &x->line, err, errlen)) goto fail;
     if (sm2_sec_cfg_read(cfg, &x->sec, err, errlen)) goto fail;
+    if (sm2_menu_read_cfg(cfg, &x->menu, err, errlen)) goto fail;
     x->impair = sm2_impair_active(&x->line);
     if (x->impair) {
         char d[200];

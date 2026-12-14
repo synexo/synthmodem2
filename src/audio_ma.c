@@ -18,6 +18,37 @@
 #include <string.h>
 #include "miniaudio.h"
 #include "audiodev.h"
+#if defined(__linux__)
+#  include <dlfcn.h>
+#endif
+
+/* ALSA prints its own complaints to stderr when a machine has no sound card,
+ * a screenful on a console someone is typing at.  The device failing to open
+ * is reported once, as a warning; quiet ALSA's own messages.  miniaudio loads
+ * the same library at run time, so this sets its handler. */
+#if defined(__linux__)
+static void alsa_quiet(const char *file, int line, const char *fn, int err, const char *fmt, ...)
+{
+    (void)file; (void)line; (void)fn; (void)err; (void)fmt;
+}
+#endif
+
+static void quiet_alsa(void)
+{
+#if defined(__linux__)
+    static int done;
+    void *lib;
+    typedef void (*handler)(const char *, int, const char *, int, const char *, ...);
+    int (*set)(handler);
+    if (done) return;
+    done = 1;
+    lib = dlopen("libasound.so.2", RTLD_NOW);
+    if (!lib) return;
+    *(void **)&set = dlsym(lib, "snd_lib_error_set_handler");
+    if (set) set(alsa_quiet);
+    /* the library stays loaded, so the handler stays set */
+#endif
+}
 
 #define RATE 8000
 #define RING_MS 1000
@@ -76,6 +107,7 @@ sm2_audiodev *sm2_audiodev_open(const char *device, int latency_ms, char *err, i
     if (!d) abort();
     if (latency_ms < 20) latency_ms = 20;
     if (latency_ms > 500) latency_ms = 500;
+    quiet_alsa();
     if (ma_context_init(NULL, 0, NULL, &d->ctx) != MA_SUCCESS) {
         snprintf(err, (size_t)errlen, "no sound system found");
         free(d);
@@ -139,6 +171,7 @@ int sm2_audiodev_list(FILE *f)
     ma_context ctx;
     ma_device_info *play = NULL, *cap = NULL;
     ma_uint32 nplay = 0, ncap = 0, i;
+    quiet_alsa();
     if (ma_context_init(NULL, 0, NULL, &ctx) != MA_SUCCESS) return -1;
     if (ma_context_get_devices(&ctx, &play, &nplay, &cap, &ncap) != MA_SUCCESS) { ma_context_uninit(&ctx); return -1; }
     fprintf(f, "sound output (%s):\n", ma_get_backend_name(ctx.backend));
@@ -216,6 +249,7 @@ sm2_duplex *sm2_duplex_open(const char *playback, const char *capture, int laten
     if (!d) abort();
     if (latency_ms < 20) latency_ms = 20;
     if (latency_ms > 500) latency_ms = 500;
+    quiet_alsa();
     if (ma_context_init(NULL, 0, NULL, &d->ctx) != MA_SUCCESS) {
         snprintf(err, (size_t)errlen, "no sound system found");
         free(d);

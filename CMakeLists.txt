@@ -58,6 +58,7 @@ add_library(sm2core STATIC
   src/impair.c
   src/jbuf.c
   src/log.c
+  src/menu.c
   src/lookup.c
   src/loop.c
   src/md5.c
@@ -172,7 +173,7 @@ target_compile_options(synthmodem2 PRIVATE ${SM2_WARN})
 # ---- tests -----------------------------------------------------------------
 include(CTest)
 if(BUILD_TESTING)
-  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair secure dash cli)
+  foreach(t config phonebook echo net dte exchange listen peer jbuf sip sound ppp impair secure dash cli menu)
     add_executable(test_${t} tests/test_${t}.c)
     target_link_libraries(test_${t} PRIVATE sm2core)
     set_target_properties(test_${t} PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
@@ -202,7 +203,7 @@ if(BUILD_TESTING)
   option(SM2_E2E "run the end-to-end tests (needs Python 3)" ON)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(SM2_E2E AND Python3_Interpreter_FOUND AND NOT CMAKE_CROSSCOMPILING)
-    foreach(s pipe terminal sip_direct sip_provider bbs_network ppp dosbox config_clash)
+    foreach(s pipe terminal sip_direct sip_provider bbs_network ppp dosbox config_clash menu)
       add_test(NAME e2e_${s} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/e2e/e2e.py
                $<TARGET_FILE:synthmodem2> ${s})
       # one at a time: their modems run in real time and need the CPU

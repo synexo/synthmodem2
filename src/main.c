@@ -170,7 +170,22 @@ int main(int argc, char **argv)
     }
     if (sm2_cli_merge(cfg, cli, cfgpath, err, sizeof err)) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
 
-    level = sm2_log_level_from_name(sm2_cfg_get(cfg, "general", "log", "info"));
+    /* No port sections: one modem on the console. */
+    for (i = 0; i < sm2_cfg_nsections(cfg); i++)
+        if (is_port_section(sm2_cfg_section(cfg, i))) break;
+    if (i == sm2_cfg_nsections(cfg) && !no_console) sm2_cfg_set(cfg, "port console", "dte", "stdio");
+
+    /* Someone typing at a modem on this terminal sees what the modem says, not
+     * the log: warnings only, unless a level was asked for. */
+    {
+        int typing = 0;
+        for (i = 0; i < sm2_cfg_nsections(cfg); i++) {
+            const char *sec = sm2_cfg_section(cfg, i);
+            if (is_port_section(sec) && sm2_strcaseeq(sm2_cfg_get(cfg, sec, "dte", "stdio"), "stdio")) typing = 1;
+        }
+        typing = typing && !check && sm2_console_is_terminal();
+        level = sm2_log_level_from_name(sm2_cfg_get(cfg, "general", "log", typing ? "warn" : "info"));
+    }
     if (level < 0) { fprintf(stderr, "synthmodem2: [general] log: use error, warn, info, debug or trace\n"); goto done; }
     if (quiet) level = SM_LOG_ERROR;
     level += verbose;
@@ -182,11 +197,6 @@ int main(int argc, char **argv)
 
     pb = sm2_phonebook_new(cfg, err, sizeof err);
     if (!pb) { fprintf(stderr, "synthmodem2: %s\n", err); goto done; }
-
-    /* No port sections: one modem on the console. */
-    for (i = 0; i < sm2_cfg_nsections(cfg); i++)
-        if (is_port_section(sm2_cfg_section(cfg, i))) break;
-    if (i == sm2_cfg_nsections(cfg) && !no_console) sm2_cfg_set(cfg, "port console", "dte", "stdio");
 
     if (check) {
         for (i = 0; i < sm2_cfg_nsections(cfg); i++) {

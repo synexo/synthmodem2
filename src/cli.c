@@ -13,7 +13,7 @@
  * the command line is caught rather than ignored. */
 static const char *const KINDS[] = {
     "general", "port", "phonebook", "service", "hunt", "listen", "peer", "sip account", "sip",
-    "tls", "ssh", "line", "speaker", "record", "sound", "dashboard", NULL
+    "tls", "ssh", "line", "speaker", "record", "sound", "dashboard", "menu", NULL
 };
 
 static int known_section(const char *sec)

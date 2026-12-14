@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 Joseph Quinn
+#
+# A release: push a tag named v and the version (v0.1.0, matching
+# SM2_VERSION in src/version.h) and this builds synthmodem2 for Windows and
+# Linux, runs the tests, packs each build with the README, LICENSE and
+# example settings, and attaches the packages to a GitHub release for that
+# tag.  Run by hand (Actions -> Release -> Run workflow) it builds and packs
+# everything as artifacts but makes no release.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Read the version, and check the tag matches it
+        run: |
+          v=$(sed -n 's/^#define SM2_VERSION "\(.*\)"/\1/p' src/version.h)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "synthmodem2 $v"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$v" ]; then
+            echo "::error::the tag ${GITHUB_REF_NAME} does not match SM2_VERSION $v in src/version.h"
+            exit 1
+          fi
+
+  # Built on Ubuntu 22.04 so the binaries run on older systems too (glibc
+  # 2.35): Ubuntu 22.04, Debian 12, Raspberry Pi OS Bookworm and later.
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenSSL and libssh (TLS and SSH out)
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev libssh-dev
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build -j4 && ./build/synthmodem2 --version
+      - name: Test
+        run: ctest --test-dir build -LE e2e --output-on-failure
+      - name: Pack
+        run: |
+          d=synthmodem2-${{ needs.version.outputs.version }}-linux-${{ matrix.arch }}
+          mkdir -p "$d/contrib"
+          cp build/synthmodem2 README.md LICENSE synthmodem2.ini "$d/"
+          strip "$d/synthmodem2"
+          cp contrib/external-modem.ini contrib/synthmodem2.service "$d/contrib/"
+          tar czf "$d.tar.gz" "$d"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: synthmodem2-*.tar.gz
+
+  # 32-bit ARM (older Raspberry Pis), cross-compiled and tested under QEMU.
+  # No TLS or SSH out: the cross toolchain has no ARM OpenSSL or libssh.
+  linux-armhf:
+    name: Linux armhf
+    needs: version
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the cross compiler and QEMU
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-linux-gnueabihf libc6-dev-armhf-cross qemu-user
+      - name: Configure
+        run: cmake -S . -B build-armhf -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake
+      - name: Build
+        run: cmake --build build-armhf -j4
+      - name: Test
+        run: ctest --test-dir build-armhf -LE e2e --output-on-failure
+      - name: Pack
+        run: |
+          d=synthmodem2-${{ needs.version.outputs.version }}-linux-armhf
+          mkdir -p "$d/contrib"
+          cp build-armhf/synthmodem2 README.md LICENSE synthmodem2.ini "$d/"
+          arm-linux-gnueabihf-strip "$d/synthmodem2"
+          cp contrib/external-modem.ini contrib/synthmodem2.service "$d/contrib/"
+          tar czf "$d.tar.gz" "$d"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-armhf
+          path: synthmodem2-*.tar.gz
+
+  # One .exe, nothing to install.  No TLS or SSH out yet (no OpenSSL or
+  # libssh on the runner); --version says so.
+  windows:
+    name: Windows x86_64
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - name: Build
+        run: cmake --build build --config Release; ./build/Release/synthmodem2.exe --version
+      - name: Test
+        run: ctest --test-dir build -C Release -LE e2e --output-on-failure
+      - name: Pack
+        shell: pwsh
+        run: |
+          $d = "synthmodem2-${{ needs.version.outputs.version }}-windows-x86_64"
+          New-Item -ItemType Directory -Force "$d" | Out-Null
+          Copy-Item build/Release/synthmodem2.exe, README.md, LICENSE, synthmodem2.ini "$d/"
+          Compress-Archive -Path "$d" -DestinationPath "$d.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: synthmodem2-*.zip
+
+  release:
+    name: GitHub release
+    if: github.ref_type == 'tag'
+    needs: [version, linux, linux-armhf, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum synthmodem2-* > SHA256SUMS && cat SHA256SUMS
+      - name: Make the release and attach the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "synthmodem2 ${{ needs.version.outputs.version }}" \
+            --generate-notes

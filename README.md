@@ -37,6 +37,12 @@ left to an ATA's own passthrough.
 
 ## Quick start
 
+Ready-built programs for Windows (64-bit) and Linux (x86_64, and 64-bit and
+32-bit ARM for a Raspberry Pi) are on the
+[Releases page](https://github.com/synexo/synthmodem2/releases), with the
+README, licence and example settings; see [Downloads](#downloads). Or
+[build it yourself](#building).
+
 With no settings at all, one modem runs on the console. Type AT commands:
 `ATDT echo` calls a local modem that answers and echoes what you type, and
 `ATDT host:port` calls a telnet BBS through a gateway modem:
@@ -1172,9 +1178,6 @@ cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake
 cmake -S . -B build-armhf -DCMAKE_TOOLCHAIN_FILE=cmake/arm-linux-gnueabihf.cmake
 ```
 
-CI builds and tests 64-bit ARM on an ARM runner and 32-bit ARM under QEMU,
-and keeps the binaries as artifacts; they run on Raspberry Pi OS Bookworm
-and later.
 
 `-DSM2_AUDIO=OFF` builds without the sound device (and without
 third_party/miniaudio); recording still works.
@@ -1192,6 +1195,44 @@ On Windows, install them with [vcpkg](https://vcpkg.io)
 (`vcpkg install openssl libssh`) and configure with
 `-DCMAKE_TOOLCHAIN_FILE=<vcpkg>/scripts/buildsystems/vcpkg.cmake`.
 `-DSM2_TLS=OFF` and `-DSM2_SSH=OFF` leave them out on purpose.
+
+## Downloads
+
+Each release on the [Releases page](https://github.com/synexo/synthmodem2/releases)
+has one package per system, each with the program, this README, the
+licence and the example `synthmodem2.ini`:
+
+| Package | For |
+|---|---|
+| `synthmodem2-<version>-windows-x86_64.zip` | 64-bit Windows; one `.exe`, nothing to install |
+| `synthmodem2-<version>-linux-x86_64.tar.gz` | 64-bit Linux on a PC |
+| `synthmodem2-<version>-linux-arm64.tar.gz` | 64-bit Raspberry Pi OS and other ARM64 Linux |
+| `synthmodem2-<version>-linux-armhf.tar.gz` | 32-bit Raspberry Pi OS |
+
+`SHA256SUMS` lists each package's checksum. The Linux programs are built on
+Ubuntu 22.04, so they run on it, Debian 12, Raspberry Pi OS Bookworm and
+anything newer. The x86_64 and arm64 programs can dial out over TLS and SSH
+when OpenSSL 3 and libssh are installed
+(`sudo apt install libssl3 libssh-4`); the Windows and 32-bit ARM programs
+are built without them (`synthmodem2 --version` says which a program has).
+The Linux packages also hold `contrib/`: a systemd unit and the settings for
+[an external modem](#an-external-modem-on-a-serial-cable).
+
+Every push to `main` and every pull request also builds all of them; the
+builds are under **Artifacts** at the bottom of that run's page on the
+[Actions tab](https://github.com/synexo/synthmodem2/actions) for 90 days.
+
+To make a release, set `SM2_VERSION` in `src/version.h`, merge it, and push
+a tag named `v` and that version:
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The Release workflow builds and tests every package and puts them on a new
+release for that tag, with notes made from the pull requests since the last
+one. It stops if the tag and `SM2_VERSION` differ.
 
 ## Status
 

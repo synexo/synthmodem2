@@ -12,6 +12,8 @@
 #ifdef _WIN32
 
 #include <windows.h>
+#include <io.h>
+#include <stdio.h>
 #include <string.h>
 
 int sm2_plat_init(void)
@@ -21,6 +23,8 @@ int sm2_plat_init(void)
 }
 
 void sm2_plat_done(void) { WSACleanup(); }
+
+int sm2_console_is_terminal(void) { return _isatty(_fileno(stdin)) && _isatty(_fileno(stderr)); }
 
 long long sm2_now_ms(void) { return (long long)GetTickCount64(); }
 
@@ -82,6 +86,8 @@ int sm2_plat_init(void)
 }
 
 void sm2_plat_done(void) { }
+
+int sm2_console_is_terminal(void) { return isatty(STDIN_FILENO) && isatty(STDERR_FILENO); }
 
 long long sm2_now_ms(void)
 {

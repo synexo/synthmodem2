@@ -14,7 +14,8 @@ phone call, joined by an **exchange** (`exchange.c`):
   a DTE: console, serial, pty, TCP) and network callers (a bridge with a
   calling modem).
 - **Answer side**: what a number reaches. Services as pools of answering
-  modems (echo, the telnet gateway, dial-up networking), modem ports by
+  modems (echo, the telnet gateway and its menu (`menu.c`), dial-up
+  networking), modem ports by
   name, hunt groups.
 - The exchange makes one `sm2_call` per dial, joining a caller `sm2_end` to
   an answerer `sm2_end` (`call.h`), and steps every call from one 20 ms

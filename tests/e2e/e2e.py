@@ -590,6 +590,53 @@ def scenario_sip_direct():
         bbs.close()
 
 
+def scenario_menu():
+    """The telnet gateway's menu, as a real modem behind an ATA reaches it: a
+    terminal on machine A dials over SIP, machine B's gateway answers with its
+    banner and CONNECT> prompt, the caller types a host:port, talks to the BBS,
+    is back at the prompt when the BBS hangs up, and QUIT hangs up."""
+    bbs = Bbs()
+    dte, sa, sb = free_port(), free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
+    b = Server("--sip", str(sb), "--sip.target=menu")
+    a = Server("--sip", str(sa), "--port", "t=tcp:127.0.0.1:%d" % dte,
+               "-n", "*=sip:%%s@127.0.0.1:%d" % sb, ready=[dte])
+    try:
+        time.sleep(0.5)
+        t = Term(dte)
+        t.at("AT+MS=V32B")
+        t.send("ATDT 555-1234\r")
+        t.expect("CONNECT", 40)
+        t.expect("Telnet Gateway", 15)
+        t.expect("CONNECT> ", 10)
+        t.send("help\r")
+        t.expect("host:port", 10)
+        t.expect("CONNECT> ", 10)
+        t.send("127.0.0.1:%d\r" % bbs.port)
+        t.expect("Connected.", 15)
+        t.expect("WELCOME 1", 10)
+        t.send("through the menu\r")
+        t.expect("BBS:through the menu", 10)
+        time.sleep(1.5)
+        t.send(b"\x1d")
+        t.expect("Back at the gateway.", 10)
+        t.expect("CONNECT> ", 10)
+        t.send("127.0.0.1:%d\r" % bbs.port)
+        t.expect("WELCOME 2", 15)
+        t.send("quit\r")
+        t.expect("BBS:quit", 10)
+        time.sleep(1.5)
+        t.send(b"\x1d")
+        t.expect("CONNECT> ", 10)
+        t.send("quit\r")
+        t.expect("Goodbye.", 10)
+        t.expect("NO CARRIER", 15)
+        t.close()
+    finally:
+        a.stop()
+        b.stop()
+        bbs.close()
+
+
 SIP_PROVIDER_A = """\
 [sip]
 listen = {sa}

@@ -18,7 +18,7 @@ struct sm2_phonebook {
 };
 
 static const char *const KIND[] = { "none", "echo", "telnet", "tcp", "sip", "peer", "port", "hunt", "ppp", "slip",
-                                    "telnets", "tls", "ssh" };
+                                    "telnets", "tls", "ssh", "menu" };
 
 const char *sm2_target_kind_name(sm2_target_kind k)
 {
@@ -123,6 +123,7 @@ int sm2_target_parse(const char *s, sm2_target *t, char *err, int errlen)
     if (sm2_strcaseeq(s, "echo")) { t->kind = SM2_T_ECHO; return 0; }
     if (sm2_strcaseeq(s, "ppp"))  { t->kind = SM2_T_PPP; return 0; }
     if (sm2_strcaseeq(s, "slip")) { t->kind = SM2_T_SLIP; return 0; }
+    if (sm2_strcaseeq(s, "menu")) { t->kind = SM2_T_MENU; return 0; }
     if (prefix(s, "telnet:")) { t->kind = SM2_T_TELNET; return host_port(s + 7, 23, t, err, errlen); }
     if (prefix(s, "tcp:"))    { t->kind = SM2_T_TCP;    return host_port(s + 4, 0, t, err, errlen); }
     if (prefix(s, "telnets:")) { t->kind = SM2_T_TELNETS; return host_port(s + 8, 992, t, err, errlen); }

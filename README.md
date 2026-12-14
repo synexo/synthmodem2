@@ -18,12 +18,13 @@ does.
 
 | You want to | Start here |
 |---|---|
+| Use the modem straight from a terminal window, with no other program | [A modem on the console](#a-modem-on-the-console) |
 | Join two programs, or two machines, with a modem link (netcat at each end) | [Two programs over a modem link](#two-programs-over-a-modem-link) |
 | Give DOSBox or DOSBox-X a modem that dials BBSes | [A modem for DOSBox and DOSBox-X](#a-modem-for-dosbox-and-dosbox-x) |
 | Give SyncTERM, minicom or an emulator a modem on a virtual COM port | [A modem for a terminal program](#a-modem-for-a-terminal-program) |
 | Use a Raspberry Pi as an external modem for a retro computer | [An external modem on a serial cable](#an-external-modem-on-a-serial-cable) |
 | Dial real phone numbers from any of the above | [Dialling real numbers over SIP](#dialling-real-numbers-over-sip) |
-| Let a real modem (a C64 through an ATA, say) reach telnet BBSes | [A telnet gateway for real modems](#a-telnet-gateway-for-real-modems) |
+| Let a real modem (a C64 through an ATA, say) reach telnet BBSes, picking from a prompt | [A telnet gateway for real modems](#a-telnet-gateway-for-real-modems) |
 | Run a dial-up BBS with several lines, on a phone number or the network | [A dial-up BBS with several lines](#a-dial-up-bbs-with-several-lines) |
 | Put a dialling computer on the internet with PPP or SLIP | [Dial-up internet](#dial-up-internet) |
 | Plug a real modem into a sound card as its phone line | [A real modem on a sound card](#a-real-modem-on-a-sound-card) |
@@ -57,6 +58,28 @@ both. The recipes below use whichever is shorter; any setting can move from
 one to the other (see [settings on the command line](#settings-on-the-command-line)).
 
 ## Use cases
+
+### A modem on the console
+
+`synthmodem2` on its own is a plain text terminal with a modem behind it:
+what you type goes to the modem, and what the modem receives is printed.
+Only basic ASCII is needed, so any terminal window does, including Windows'
+console. While the console is the terminal, the program keeps its own log
+lines to warnings, so the screen shows only the modem's side of the call;
+`-v` brings the log back.
+
+```
+$ synthmodem2
+AT+MS=V32B
+OK
+ATDT bbs.example.com
+CONNECT 14400
+```
+
+The modem echoes what you type, as a real one does (`ATE0` turns that off),
+so the terminal itself does not. `+++` and `ATH` hang up, and Ctrl-C quits.
+To keep the console modem alongside a configuration file that has its own
+ports, add one for it: `synthmodem2 -c bbs.ini --port me`.
 
 ### Two programs over a modem link
 
@@ -116,19 +139,64 @@ modem:
 synthmodem2 --port vcom=pty:/tmp/vmodem0
 ```
 
-On Windows, install [com0com](https://com0com.sourceforge.net/), which makes
-a pair of linked virtual COM ports. Give synthmodem2 one end and your program
-the other:
-
-```
-synthmodem2 --port vcom=serial:CNCA0      # your program opens CNCB0
-```
-
 The program then has a full Hayes modem: `AT` commands, `ATDT` to any
 number in the phonebook or any `host:port`, two stored profiles with
 `AT&W`, and the speaker. In SyncTERM, set the modem device to
-`/tmp/vmodem0` (or `CNCB0`), and give a BBS entry the connection type
-Modem with its phone number or `host:port` as the address.
+`/tmp/vmodem0` under Program Settings, and give a BBS entry the connection
+type Modem with its phone number or `host:port` as the address.
+
+**On Windows**, a terminal program needs a virtual COM port, which Windows
+does not have built in. [com0com](https://sourceforge.net/projects/com0com/)
+is a free driver that makes pairs of linked ports: what one end sends, the
+other receives. synthmodem2 opens one end of a pair and the terminal
+program opens the other.
+
+1. Install com0com with its signed package
+   (`com0com-3.0.0.0-i386-and-x64-signed.zip`), as administrator. It makes
+   one pair, `CNCA0` and `CNCB0`.
+2. Give the terminal's end a COM name, since many programs list only
+   `COMn` ports. In com0com's "Setup Command Prompt":
+   ```
+   change CNCB0 PortName=COM5
+   ```
+   (any free number will do).
+3. Start synthmodem2 on the other end:
+   ```
+   synthmodem2 --port vcom=serial:CNCA0
+   ```
+   Or in a file, with the console modem kept too:
+   ```ini
+   [port vcom]
+   dte = serial:CNCA0
+
+   [port console]
+   dte = stdio
+
+   [phonebook]
+   1 = telnet:bbs.example.com
+   ```
+
+Then in SyncTERM for Windows:
+
+1. Program Settings: set the modem or COM device to `COM5`, and its rate
+   to 38400 or 115200 (a virtual port takes any rate).
+2. Add a directory entry with the connection type **Modem** and the address
+   `1`, or a `host:port`, or any phonebook number.
+3. Connect. SyncTERM sends its init string and `ATDT`, the modems train
+   (you hear them if a speaker is set up), and the BBS appears.
+
+The same pair serves any Windows program that wants a modem on a COM port,
+such as a DOS emulator's serial setting or an old Windows terminal.
+
+On some recent Windows 10 and 11 machines with Secure Boot, Windows still
+refuses com0com's driver (Device Manager shows Code 52 on the ports). If
+that happens, skip the COM port: SyncTERM can reach the modem over TCP
+instead, with a connection type of **Raw** to the address of a `tcp:` port,
+and you type the AT commands yourself:
+
+```
+synthmodem2 --port vcom=tcp:127.0.0.1:2323    # SyncTERM: Raw, 127.0.0.1:2323
+```
 
 ### An external modem on a serial cable
 
@@ -211,6 +279,43 @@ listen = 5060
 ```
 synthmodem2 --no-console -c gateway.ini
 ```
+
+To let the caller choose where to go, as the original synthmodem gateway
+did, send calls to the menu instead of a fixed host:
+
+```
+synthmodem2 --no-console --sip 5060=menu
+```
+
+The gateway modem answers with a banner and a prompt, and the caller types
+a host:
+
+```
+CONNECT 14400
+
++-----------------------------------+
+|      S Y N T H M O D E M  2       |
+|          Telnet Gateway           |
++-----------------------------------+
+
+Connected at 14400 bps (V32bis).
+
+Type a host or host:port to connect, HELP for more, QUIT to hang up.
+CONNECT> bbs.example.net:6400
+Connecting to bbs.example.net:6400 ...
+Connected.  Ctrl+] on its own returns to the gateway.
+```
+
+A host alone means port 23, and `ssh:`, `telnets:`, `tls:` and `tcp:` work as
+in the phonebook. When the BBS hangs up, the caller is back at the prompt
+with the modem still connected; Ctrl+] on its own, with a second's pause
+either side, leaves a BBS early. `QUIT` hangs up. A phonebook number can
+lead to the menu too (`-n 0=menu`), so one ATA line can have both fixed
+BBSes and the prompt. The `[menu]` settings change the banner and the
+prompt and can keep callers to a list of hosts; by default they can reach
+anything the machine can, except link-local addresses, so set `block` (for
+example `10.0.0.0/8 192.168.0.0/16 127.0.0.0/8`) to keep them off the
+local network.
 
 Set the ATA to send calls straight to this machine's address with no
 registration (often called the outbound proxy, and "make calls without
@@ -859,7 +964,8 @@ The answer side and the network:
 | Section | Settings |
 |---|---|
 | `[service echo]` | `nodes`: echo calls at once (default 4) |
-| `[service gateway]` | `nodes`: telnet and TCP calls at once (default 8) |
+| `[service gateway]` | `nodes`: telnet, TCP and menu calls at once (default 8) |
+| `[menu]` | `banner` (`\n` for a line break, `{bps}` and `{protocol}` for the connection), `prompt` (default `CONNECT>`), `port` (for a host typed alone, default 23), `allow` and `block` (names, `*.domain`, or `a.b.c.d/bits`; block defaults to `169.254.0.0/16`), `idle` (seconds at the prompt before hanging up, default 300, 0 for never), `escape` (`no` to turn Ctrl+] off); see [the telnet gateway](#a-telnet-gateway-for-real-modems) |
 | `[hunt NAME]` | `ports`: the ports `hunt:NAME` rings, first free one first |
 | `[listen NAME]` | `address` (`[HOST:]PORT`), `target` (what callers dial), `mode` (`telnet` or `raw`), `callers` (at once, default 4), `bypass` |
 | `[peer]` | `listen` (`[HOST:]PORT`), `target` (what peer calls ring; default the number they dialled), `calls` (at once, default 4); see [peer lines](#two-instances-peer-lines) |
@@ -883,6 +989,7 @@ Phonebook targets:
 | `telnets:host[:port]` | a telnet host over TLS (port 992 by default) |
 | `tls:host:port` | a raw TCP socket over TLS |
 | `ssh:[user[:password]@]host[:port]` | an SSH login with a terminal (port 22 by default) |
+| `menu` | a gateway modem that asks the caller which host to reach |
 | `port:name` | another modem port on this server |
 | `hunt:name` | the first free port of a hunt group |
 | `peer:host[:port]` | another synthmodem2's peer line, which dials the same number there (port 6400 by default) |
@@ -986,6 +1093,8 @@ program in real time, with every program around it played by
 - **ppp:** a dial-up client brings PPP up, gets an address and pings.
 - **dosbox:** a real DOSBox-X dials a BBS from a batch file (skipped when it
   isn't installed).
+- **menu:** a terminal dials over SIP into the gateway's menu, picks a
+  BBS by typing its address, leaves with Ctrl+], and quits.
 - **config_clash:** the file and the command line add up, and a clash is
   refused.
 

@@ -10,6 +10,8 @@
  *             TCP host; it answers once the host accepts the connection
  *   caller    call side: a caller from the network, given a calling modem
  *             of its own, dialling the number its listener names
+ *   menu      answer side: the gateway's menu (menu.h): an answering modem
+ *             that asks the caller where to go, then works as the gateway
  *   ppp       answer side: an answering modem with a PPP or SLIP server
  *             behind it (ppp.h), putting the caller's computer on a network
  *
@@ -23,6 +25,7 @@
 #include "call.h"
 #include "conn.h"
 #include "loop.h"
+#include "menu.h"
 #include "ppp.h"
 
 sm2_end *sm2_bridge_echo(int *count);
@@ -31,6 +34,9 @@ sm2_end *sm2_bridge_echo(int *count);
 sm2_end *sm2_bridge_gateway(sm2_loop *loop, const char *host, int port, int telnet,
                             const sm2_conn_secure *sec, const char *term, int *count,
                             char *err, int errlen);
+/* mc and sec stay the caller's and must outlive the bridge. */
+sm2_end *sm2_bridge_menu(sm2_loop *loop, const sm2_menu_cfg *mc, const sm2_sec_cfg *sec, const char *term,
+                         int *count);
 /* slip: SLIP rather than PPP. */
 sm2_end *sm2_bridge_ppp(sm2_loop *loop, int slip, const sm2_ppp_cfg *cfg, int *count);
 /* Takes ownership of conn.  The exchange dials for it next.  hold: read

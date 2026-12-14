@@ -4,8 +4,10 @@
 # synthmodem2 on every push to main and every pull request: Linux (GCC and
 # Clang), ARM Linux for a Raspberry Pi (64-bit on an ARM runner, 32-bit
 # cross-compiled and tested under QEMU) and Windows (MSVC, and MinGW
-# cross-compiled), with the tests run wherever the binaries can run.  The library's own full workflow, with the
-# DOS builds, is libsynthmodem.yml (run by hand).
+# cross-compiled), with the tests run wherever the binaries can run.  Each
+# build is kept for download (the run's Artifacts) with the README, LICENSE
+# and example settings.  Tagged releases are release.yml; the library's own
+# full workflow, with the DOS builds, is libsynthmodem.yml (run by hand).
 name: CI
 
 on:
@@ -31,6 +33,16 @@ jobs:
         run: cmake --build build -j4 && ./build/synthmodem2 --version
       - name: Test
         run: ctest --test-dir build --output-on-failure
+      - uses: actions/upload-artifact@v4
+        if: matrix.cc == 'gcc'
+        with:
+          name: synthmodem2-linux-x86_64
+          path: |
+            build/synthmodem2
+            synthmodem2.ini
+            README.md
+            LICENSE
+            contrib/
 
   # Built on Ubuntu 22.04 so the binaries run on Raspberry Pi OS Bookworm
   # (glibc 2.36) and later.
@@ -53,7 +65,9 @@ jobs:
           path: |
             build/synthmodem2
             synthmodem2.ini
-            contrib/synthmodem2.service
+            README.md
+            LICENSE
+            contrib/
 
   linux-armhf:
     name: Linux ARM 32-bit (cross-compile, tests under QEMU)
@@ -74,7 +88,9 @@ jobs:
           path: |
             build-armhf/synthmodem2
             synthmodem2.ini
-            contrib/synthmodem2.service
+            README.md
+            LICENSE
+            contrib/
 
   library:
     name: libsynthmodem (make check)
@@ -90,7 +106,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build
+        run: cmake -S . -B build -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
       - name: Build
         run: cmake --build build --config Release; ./build/Release/synthmodem2.exe --version
       - name: Test
@@ -98,7 +114,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: synthmodem2-windows-x86_64-msvc
-          path: build/Release/synthmodem2.exe
+          path: |
+            build/Release/synthmodem2.exe
+            synthmodem2.ini
+            README.md
+            LICENSE
 
   windows-mingw:
     name: Windows (MinGW cross-compile)
@@ -114,4 +134,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: synthmodem2-windows-x86_64-mingw
-          path: build-win/synthmodem2.exe
+          path: |
+            build-win/synthmodem2.exe
+            synthmodem2.ini
+            README.md
+            LICENSE

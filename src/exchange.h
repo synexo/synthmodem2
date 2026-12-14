@@ -6,9 +6,13 @@
  * sides apart and joins them per call.
  *
  * Call side: anything that dials.  A modem port (a COM port, a pty, DOSBox),
- * or a caller from the network, who gets a calling modem of its own.
+ * or a caller from the network, who gets a calling modem of its own.  A call
+ * that comes in on a line (SIP, a peer line, a listener) has its far end
+ * join here as a caller that rings the line's target: we are an end of every
+ * call, never a telephone company, so digits matter only when a modem here
+ * dials out, and an incoming call's number is caller ID at most.
  *
- * Answer side: anything a number reaches.
+ * Answer side: anything a dialled number or a line's target reaches.
  *   - Services, each a pool of answering modems: the echo; the telnet
  *     gateway, which answers the call's audio and carries its data to a
  *     telnet or TCP host; and ppp, dial-up networking with PPP or SLIP

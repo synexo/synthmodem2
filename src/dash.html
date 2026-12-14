@@ -103,7 +103,7 @@ function hangup(id) {
 function render(s) {
   document.getElementById("meta").textContent = "version " + s.version + " \u00b7 up " + dur(s.uptime);
   document.getElementById("ncalls").textContent = s.calls.length;
-  table("calls", ["#", "Number", "Caller", "Answerer", "State", "Connection", "Time", "Caller ID", ""],
+  table("calls", ["#", "To", "Caller", "Answerer", "State", "Connection", "Time", "Caller ID", ""],
     s.calls.map(function (c) {
       var b = el("button", null, "Hang up");
       b.onclick = function () { hangup(c.id); };

@@ -361,6 +361,10 @@ or any SLIP client.
 synthmodem2 --port pc=serial:/dev/ttyUSB0 -n 5550100=ppp
 ```
 
+A real modem calling in gets the same when the line it calls on answers with
+PPP: `synthmodem2 --sip 5060=ppp` for a modem behind an ATA, or
+`target = ppp` on a provider account for a phone number of its own.
+
 The network runs in user mode, like slirp: no root and no setup on the host.
 The caller gets 10.0.2.15, and this machine is at 10.0.2.2.
 [Dial-up networking](#dial-up-networking-ppp-and-slip) has the details.
@@ -399,7 +403,8 @@ socat TCP-LISTEN:2121,reuseaddr,fork EXEC:./my-ftp-gateway
 ```
 
 Each caller to number 21 gets its own copy of the program, talking to the
-modem's DTE. The other direction works too. A raw listener
+modem's DTE. A line can answer with the program too, so a real modem calling
+in reaches it: `--sip 5060=tcp:127.0.0.1:2121`. The other direction works too. A raw listener
 (`--listen 2001=hunt:nodes,raw`) gives any program that connects a calling
 modem, so a script can place calls into your BBS or test it. The
 dashboard's JSON (`/api/status`) lets a program watch the calls and hang
@@ -424,14 +429,22 @@ synthmodem2 --port vcom=pty:/tmp/vmodem0 --record calls --dashboard
 
 ## How it works
 
-synthmodem2 is built around the two ends of a phone call.
+synthmodem2 emulates modems and the services behind them. It is an end user
+of the phone line, never a telephone company: it knows the numbers its own
+modems dial, and a call that comes in is a ring on one of its lines, which
+answers with whatever that line is set to. Who is calling is caller ID, for
+a terminal program or BBS to read; nothing in an incoming call decides
+where it goes.
 
 **The call side** is anything that dials: a modem port with its DTE (the
 console, a serial port, a virtual COM port, DOSBox), or a caller from the
 network, who gets a calling modem of its own. A modem port is a full Hayes
 modem with two stored profiles, `AT&W`, `ATZ`, `S`-registers and the rest.
+A call that comes in on a line (SIP, a peer line, a listener) joins here
+too: its far modem is the caller, and the line rings its target.
 
-**The answer side** is anything a number reaches: services, each a pool of
+**The answer side** is anything a dialled number or a line's target
+reaches: services, each a pool of
 answering modems (the echo; the telnet gateway, whose modem answers your
 call's audio and carries its data on to a telnet or TCP host; and dial-up
 networking, a PPP or SLIP server that puts the calling computer on the
@@ -1123,15 +1136,18 @@ program in real time, with every program around it played by
 - **terminal:** a terminal on a TCP serial line dials a telnet BBS, hangs up,
   gets BUSY, and the call is recorded.
 - **sip_direct:** a terminal dials over SIP from one instance straight to
-  another's telnet gateway.
+  another, whose SIP line rings a BBS through its gateway modem.
 - **sip_provider:** a SIP provider (a registrar and proxy with digest
   authentication) carries two callers to a two-line BBS.
 - **bbs_network:** two network callers each reach their own BBS node.
 - **ppp:** a dial-up client brings PPP up, gets an address and pings.
+- **ppp_sip:** the same, answered by a SIP line set to `ppp`, called as a
+  modem behind an ATA would call it.
 - **dosbox:** a real DOSBox-X dials a BBS from a batch file (skipped when it
   isn't installed).
-- **menu:** a terminal dials over SIP into the gateway's menu, picks a
-  BBS by typing its address, leaves with Ctrl+], and quits.
+- **menu:** a terminal dials over SIP, as a modem behind an ATA would with
+  no digits passed on, into a line with nothing set: the gateway's menu. It
+  picks a BBS by typing its address, leaves with Ctrl+], and quits.
 - **config_clash:** the file and the command line add up, and a clash is
   refused.
 

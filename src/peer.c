@@ -203,7 +203,8 @@ static int on_call_frame(peer *p, const unsigned char *d, int n)
         }
     }
     dial = sm2_inbound_target(p->srv->target);
-    LOGI(p->tag, "the far side dialled %s; ringing %s", num, dial);
+    /* a peer line rings its target, whatever the far modem dialled */
+    LOGI(p->tag, "a call (the far side dialled %s); ringing %s", num, dial);
     if (!sm2_exchange_dial(p->srv->x, &p->end, dial, err, sizeof err)) {
         LOGI(p->tag, "%s", err);
         send_frame(p, F_FAILED, err, (int)strlen(err));
@@ -296,7 +297,7 @@ static void conn_connected(void *ctx)
     const char *cm = p->end.call ? sm2_call_cid_name(p->end.call) : "";
     int n = (int)strlen(p->number);
     p->connected = 1;
-    LOGI(p->tag, "connected; asking it to dial %s", p->number);
+    LOGI(p->tag, "connected; calling its line (we dialled %s)", p->number);
     d[0] = VERSION;
     d[1] = 0;                       /* flags: an audio call */
     memcpy(d + 2, p->number, (size_t)n);
